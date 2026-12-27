@@ -19,16 +19,16 @@ Keep your original boot.img so you can go back.
 | check.sh | looks for the mistakes that broke older versions |
 | update.sh | looks for a new version of one part |
 
-## Automatic updates
+## Updates
 
-Every Monday GitHub looks for new versions. Each new version gets its own test build and an issue here:
+Open the Actions tab, click "Look for updates" and then "Run workflow".
+GitHub looks for new versions. Each new version gets its own test build and an issue here:
 
 - **It builds:** the issue has a link to the test zip and a link to merge it. Test it on the tablet first.
 - **It does not build:** the issue has the end of the log. The patches need changes for that version.
 
 Nothing changes in main by itself. When you merge an update, a normal build is made.
-You can also start both by hand in the Actions tab.
-GitHub turns off the Monday check if the repository has no activity for 60 days. You can turn it on again in the Actions tab.
+You can also start a normal build by hand in the Actions tab.
 
 ## Build it on a PC
 

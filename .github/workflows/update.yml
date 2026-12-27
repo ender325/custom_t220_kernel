@@ -1,11 +1,10 @@
 name: Look for updates
 
-# every Monday it looks for new versions and makes a test build of each one
+# run it by hand from the Actions tab
+# it looks for new versions and makes a test build of each one
 # nothing goes to main until you merge it
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '37 7 * * 1'
 
 permissions:
   contents: write
