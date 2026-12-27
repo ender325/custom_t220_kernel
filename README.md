@@ -63,8 +63,10 @@ Ubuntu 24.04 or WSL, about 20 GB of free space, and keep the folder inside WSL (
 - patch_memory.c needs the change for section mappings (pmd_sect).
 - If the Manager says "Unsupported" after an update, maybe the app is signed with another key.
   Then `KSU_EXPECTED_SIZE2` and `KSU_EXPECTED_HASH2` in build.sh have to change.
-- The kernel source ignores what init writes to the kernel log (devkmsg_write in kernel/printk/printk.c).
-  Remove that `return len;` for a test build when you need to find a crash.
+- Only init can write its own messages to the kernel log (devkmsg_write in kernel/printk/printk.c).
+  They are there to find crashes.
+- Linux 4.19.337 needs the fix in `netlink_dump` (net/netlink/af_netlink.c) or Wi-Fi does not turn on.
+- The storage code (ext4, f2fs, mmc, block, fuse) is still the 4.19.325 one, so the newer fixes for it are not here.
 
 An older build restarted once 37 seconds after boot and the reason was never found.
 
