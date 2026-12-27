@@ -307,10 +307,10 @@ index 58a75d6d..7cf8f858 100644
  #ifndef fd_file
  #define fd_file(fd) ((fd).file)
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index c504ad6a..afbf9bc2 100644
+index 5812fc93..163c865c 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
-@@ -38,6 +38,19 @@
+@@ -39,6 +39,19 @@
  #include "policy/feature.h"
  #include "util.h"
  
@@ -330,7 +330,7 @@ index c504ad6a..afbf9bc2 100644
  #if !defined(CONFIG_KSU_SUSFS) || defined(KSU_SUSFS_HAS_NATIVE_SELINUX_HOOKS)
  #define KSU_SELINUX_HIDE_RUNTIME 1
  #include "hook/lsm_hook.h"
-@@ -45,6 +58,14 @@
+@@ -46,6 +59,14 @@
  
  #define KSU_SELINUX_HIDE_AVAILABLE (IS_ENABLED(KSU_SELINUX_HIDE_RUNTIME) || IS_ENABLED(KSU_SUSFS_HAS_SELINUX_HOOKS))
  
@@ -345,7 +345,7 @@ index c504ad6a..afbf9bc2 100644
  static DEFINE_MUTEX(selinux_hide_mutex);
  bool ksu_selinux_hide_enabled __read_mostly = false;
  bool ksu_selinux_hide_running __read_mostly = false;
-@@ -128,6 +149,10 @@ ssize_t my_write_context(struct file *file, char *buf, size_t size)
+@@ -136,6 +157,10 @@ ssize_t my_write_context(struct file *file, char *buf, size_t size)
      if (!READ_ONCE(ksu_selinux_hide_running) || current_uid().val < 10000) {
          return orig_context_write(file, buf, size);
      }
@@ -355,8 +355,8 @@ index c504ad6a..afbf9bc2 100644
 +    return orig_context_write(file, buf, size);
  #endif
      char *canon = NULL;
-     u32 sid, len;
-@@ -167,6 +192,10 @@ ssize_t my_write_access(struct file *file, char *buf, size_t size)
+     u32 sid = SECSID_NULL, backup_sid = SECSID_NULL, len = 0;
+@@ -201,6 +226,10 @@ ssize_t my_write_access(struct file *file, char *buf, size_t size)
      if (!READ_ONCE(ksu_selinux_hide_running) || current_uid().val < 10000) {
          return orig_access_write(file, buf, size);
      }
@@ -365,9 +365,9 @@ index c504ad6a..afbf9bc2 100644
 +    /* Access decisions cannot be recomputed without a policy copy. */
 +    return orig_access_write(file, buf, size);
  #endif
+     bool s_from_backup = false, t_from_backup = false;
      char *scon = NULL, *tcon = NULL;
-     u32 ssid, tsid, sconlen, tconlen;
-@@ -274,6 +303,7 @@ KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr(const char *name, void *value
+@@ -318,6 +347,7 @@ KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr(const char *name, void *value
              size--;
          }
          error = security_context_to_sid_live(value, size, &sid);
@@ -375,7 +375,7 @@ index c504ad6a..afbf9bc2 100644
          if (error == -EAGAIN) {
              backup_error = security_context_to_sid_with_policy(backup_sepolicy, value, size, &backup_sid, SECSID_NULL,
                                                                 GFP_KERNEL, &sid, &error);
-@@ -282,6 +312,10 @@ KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr(const char *name, void *value
+@@ -326,6 +356,10 @@ KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr(const char *name, void *value
          } else if (error) {
              return error;
          }
@@ -386,7 +386,7 @@ index c504ad6a..afbf9bc2 100644
      }
  
      new = prepare_creds();
-@@ -376,11 +410,13 @@ static int __nocfi my_inode_setxattr(struct dentry *dentry, const char *name, co
+@@ -420,11 +454,13 @@ static int __nocfi my_inode_setxattr(struct dentry *dentry, const char *name, co
  
      // Keep context parsing after native relabelfrom check
      rc = security_context_to_sid_live(value, size, &newsid);
@@ -400,7 +400,16 @@ index c504ad6a..afbf9bc2 100644
  
      if (rc == -EINVAL) {
          struct audit_buffer *ab;
-@@ -454,15 +490,15 @@ static struct page *fake_status = NULL;
+@@ -486,7 +522,7 @@ static int selinux_hide_init_setxattr()
+ }
+ #endif
+ 
+-#ifdef KSU_SELINUX_HIDE_RUNTIME
++#if defined(KSU_SELINUX_HIDE_RUNTIME) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+ // https://github.com/torvalds/linux/commit/749153636643aaa793f14e84e864fdaf5ed0620d
+ // clang-format off
+ #define ksu_level_datum_level(lev)                                                                                     \
+@@ -669,15 +705,15 @@ static struct page *fake_status = NULL;
  static void initialize_fake_status(void)
  #endif
  {
@@ -419,7 +428,7 @@ index c504ad6a..afbf9bc2 100644
      if (!status->enforcing && !ksu_late_loaded) {
          pr_warn("initialize_fake_status: skip not enforcing\n");
          goto out;
-@@ -498,7 +534,7 @@ static void initialize_fake_status(void)
+@@ -713,7 +749,7 @@ static void initialize_fake_status(void)
              new_status->policyload, new_status->enforcing);
  
  out:
@@ -428,7 +437,7 @@ index c504ad6a..afbf9bc2 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -534,10 +570,14 @@ static bool selinux_hide_hooks_installed(void)
+@@ -752,10 +788,14 @@ static bool selinux_hide_hooks_installed(void)
  static int ksu_selinux_hide_enable()
  {
      pr_info("selinux_hide: init selinux hide\n");
@@ -443,7 +452,39 @@ index c504ad6a..afbf9bc2 100644
  #ifndef KSU_SELINUX_HIDE_RUNTIME
      if (!IS_ENABLED(KSU_SUSFS_HAS_TYPE_REGISTRATION))
          ksu_selinux_hide_keep_backup = true;
-@@ -781,15 +821,19 @@ void __exit ksu_selinux_hide_exit()
+@@ -832,6 +872,7 @@ static int ksu_selinux_hide_enable()
+     }
+     access_hook_installed = true;
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+     if (!sel_read_sidtab_hash_stats_slot) {
+         struct file_operations *stats_ops = find_kernel_symbol_exact("sel_sidtab_hash_stats_ops");
+         if (stats_ops && stats_ops->read)
+@@ -855,6 +896,7 @@ static int ksu_selinux_hide_enable()
+             goto unhook;
+         }
+     }
++#endif
+ 
+     ret = ksu_lsm_hook(&selinux_setprocattr_hook);
+     if (ret) {
+@@ -898,6 +940,7 @@ static void ksu_selinux_hide_unhook()
+             access_hook_installed = false;
+         }
+     }
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+     if (sel_read_sidtab_hash_stats_slot && READ_ONCE(orig_sel_read_sidtab_hash_stats) &&
+         *sel_read_sidtab_hash_stats_slot == my_sel_read_sidtab_hash_stats) {
+         sel_read_sidtab_hash_stats_fn orig_read = READ_ONCE(orig_sel_read_sidtab_hash_stats);
+@@ -908,6 +951,7 @@ static void ksu_selinux_hide_unhook()
+             pr_err("selinux_hide: exit: patch_text sel_read_sidtab_hash_stats err: %d\n", ret);
+         }
+     }
++#endif
+ #endif
+     if (status_hook_installed) {
+         ret = ksu_patch_text(sel_open_handle_status_slot, &orig_sel_open_handle_status,
+@@ -1033,15 +1077,19 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_hide_mutex);
      if (KSU_SELINUX_HIDE_AVAILABLE)
          ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -462,13 +503,13 @@ index c504ad6a..afbf9bc2 100644
 +    /* No backup policy is kept on legacy kernels. */
 +    return;
 +#else
+     struct selinux_policy *backup = NULL;
+ 
      mutex_lock(&selinux_hide_mutex);
-     if (!ksu_selinux_hide_keep_backup && backup_sepolicy) {
-         pr_info("selinux_hide is not enabled - drop backup_sepolicy\n");
-@@ -799,11 +843,13 @@ void ksu_selinux_hide_drop_backup_if_unused()
-         backup_sepolicy = NULL;
+@@ -1059,11 +1107,13 @@ void ksu_selinux_hide_drop_backup_if_unused()
+         kfree(backup->sidtab);
+         ksu_destroy_sepolicy(backup);
      }
-     mutex_unlock(&selinux_hide_mutex);
 +#endif
  }
  
@@ -479,7 +520,7 @@ index c504ad6a..afbf9bc2 100644
  static int string_to_context_struct(struct policydb *pol, struct policydb *orig_pol, struct sidtab *sidtabp,
                                      struct sidtab *orig_sidtabp, char *scontext, const char *source, u32 source_len,
                                      struct context *ctx, struct context *orig_ctx, u32 policy_generation, u32 def_sid,
-@@ -1592,3 +1638,56 @@ allow:
+@@ -1907,3 +1957,56 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
@@ -1254,7 +1295,7 @@ index b741a97b..72c09fc1 100644
          free_module_rc();
      }
 diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 569ab15c..6a2205e8 100644
+index 134c75c7..61d04d88 100644
 --- a/kernel/selinux/rules.c
 +++ b/kernel/selinux/rules.c
 @@ -10,6 +10,7 @@
@@ -1317,7 +1358,7 @@ index 569ab15c..6a2205e8 100644
 -
 -#if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
 -    pol->latest_granting = old_pol->latest_granting + 1;
--    if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
+-    if (!ksu_set_original_types(db, backup_sepolicy ? &backup_sepolicy->policydb : NULL, pol->latest_granting))
 -        pr_warn("failed to save original type metadata, use backup lookups\n");
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
 +    struct selinux_policy *pol = rcu_dereference(selinux_state.policy);
@@ -1385,7 +1426,7 @@ index 569ab15c..6a2205e8 100644
 +
 +#if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
 +    pol->latest_granting = old_pol->latest_granting + 1;
-+    if (!ksu_set_original_types(db, &old_pol->policydb, pol->latest_granting))
++    if (!ksu_set_original_types(db, backup_sepolicy ? &backup_sepolicy->policydb : NULL, pol->latest_granting))
 +        pr_warn("failed to save original type metadata, use backup lookups\n");
 +#endif
 +
@@ -1525,10 +1566,26 @@ index 569ab15c..6a2205e8 100644
      kvfree(payload);
  
 diff --git a/kernel/selinux/sepolicy.c b/kernel/selinux/sepolicy.c
-index 569a0032..3d13efbd 100644
+index e5da260d..1657091b 100644
 --- a/kernel/selinux/sepolicy.c
 +++ b/kernel/selinux/sepolicy.c
-@@ -170,6 +170,7 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+@@ -61,6 +61,7 @@ static void add_typeattribute_raw(struct policydb *db, struct type_datum *type,
+ 
+ static bool add_typeattribute(struct policydb *db, const char *type, const char *attr);
+ 
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+ static DEFINE_SEQLOCK(ksu_original_types_lock);
+ static const struct policydb *ksu_original_types_policy;
+ static const struct policydb *ksu_original_types_backup;
+@@ -69,6 +70,7 @@ static u32 ksu_original_types_generation;
+ static const struct policydb *ksu_incompatible_types_policy;
+ static u32 ksu_incompatible_types_generation;
+ static u32 ksu_original_types_watermark;
++#endif
+ 
+ //////////////////////////////////////////////////////
+ // Implementation
+@@ -178,6 +180,7 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
      if (ret < 0)
          return false;
  
@@ -1536,7 +1593,7 @@ index 569a0032..3d13efbd 100644
      for (i = 0; i < db->te_avtab.nslot; i++) {
          prev = NULL;
          for (n = db->te_avtab.htable[i]; n; prev = n, n = n->next) {
-@@ -203,6 +204,36 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
+@@ -211,6 +214,36 @@ static bool remove_avtab_node(struct policydb *db, struct avtab_node *node)
  
      avtab_destroy(&removed);
      return false;
@@ -1573,7 +1630,7 @@ index 569a0032..3d13efbd 100644
  }
  
  static bool add_rule(struct policydb *db, const char *s, const char *t, const char *c, const char *p, int effect,
-@@ -580,6 +611,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
+@@ -588,6 +621,7 @@ static bool add_filename_trans(struct policydb *db, const char *s, const char *t
          return false;
      }
  
@@ -1581,7 +1638,7 @@ index 569a0032..3d13efbd 100644
      struct filename_trans_key key;
      key.ttype = tgt->value;
      key.tclass = cls->value;
-@@ -638,6 +670,53 @@ free_trans:
+@@ -646,6 +680,53 @@ free_trans:
  out:
      return false;
  }
@@ -1635,7 +1692,7 @@ index 569a0032..3d13efbd 100644
  
  static bool add_genfscon(struct policydb *db, const char *fs_name, const char *path, const char *context)
  {
-@@ -699,6 +778,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -707,6 +788,7 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
          return false;
      }
  
@@ -1643,7 +1700,7 @@ index 569a0032..3d13efbd 100644
      struct ebitmap *new_type_attr_map_array =
          ksu_kvrealloc(db->type_attr_map_array, value * sizeof(struct ebitmap), (value - 1) * sizeof(struct ebitmap));
  
-@@ -741,6 +821,76 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
+@@ -749,6 +831,76 @@ static bool add_type(struct policydb *db, const char *type_name, bool attr)
      susfs_add_sus_type(type_name, type->value);
  #endif
      return true;
@@ -1720,7 +1777,7 @@ index 569a0032..3d13efbd 100644
  }
  
  static bool set_type_state(struct policydb *db, const char *type_name, bool permissive)
-@@ -770,7 +920,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
+@@ -778,7 +930,11 @@ static bool set_type_state(struct policydb *db, const char *type_name, bool perm
  
  static void add_typeattribute_raw(struct policydb *db, struct type_datum *type, struct type_datum *attr)
  {
@@ -1732,15 +1789,32 @@ index 569a0032..3d13efbd 100644
      ebitmap_set_bit(sattr, attr->value - 1, 1);
  
      struct hashtab_node *node;
-@@ -959,6 +1113,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
+@@ -854,6 +1010,8 @@ bool ksu_exists(struct policydb *db, const char *type)
+     return symtab_search(&db->p_types, type) != NULL;
+ }
+ 
++/* the copy of the original policy only exists on 5.7 and newer */
++#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
+ static void invalidate_original_types_locked(void)
+ {
+     WRITE_ONCE(ksu_original_types_policy, NULL);
+@@ -1221,6 +1379,7 @@ static void forget_original_types(struct policydb *db)
+     }
+     write_sequnlock_irqrestore(&ksu_original_types_lock, flags);
+ }
++#endif
+ 
+ // Access vector rules
+ bool ksu_allow(struct policydb *db, const char *src, const char *tgt, const char *cls, const char *perm)
+@@ -1287,6 +1446,7 @@ bool ksu_genfscon(struct policydb *db, const char *fs_name, const char *path, co
  
  // ======== sepolicy ========
  
 +#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 7, 0)
  void ksu_destroy_sepolicy(struct selinux_policy *pol)
  {
-     policydb_destroy(&pol->policydb);
-@@ -1044,3 +1199,4 @@ out_free_data:
+     if (!pol)
+@@ -1375,3 +1535,4 @@ out_free_data:
  
      return ERR_PTR(ret);
  }
