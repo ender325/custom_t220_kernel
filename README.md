@@ -25,6 +25,7 @@ Keep your original boot.img so you can go back. You flash it at your own risk.
 | patches/finasu.patch | makes FinaSU work on kernel 4.19 without kprobes |
 | patches/tablet.patch | changes to the tablet's kernel source |
 | patches/extra.patch | speed, frame pacing, crash messages and memory protection |
+| patches/linux-4.19.337.patch | Linux 4.19.337 from https://github.com/ssch71/kernel-lts without the storage code |
 | stock-config.txt | settings of the original kernel |
 | setup.sh | downloads the sources and applies the patches |
 | build.sh | builds the kernel and makes the zip |

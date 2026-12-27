@@ -30,6 +30,8 @@ cp nomount/kernel/src/* kernel/fs/nomount/ || exit 1
 git -C kernel apply ../patches/tablet.patch || exit 1
 # speed, frame pacing, crash messages and memory protection
 git -C kernel apply ../patches/extra.patch || exit 1
+# Linux 4.19.337 without its storage code
+git -C kernel apply ../patches/linux-4.19.337.patch || exit 1
 
 # FinaSU, the full history is needed because the version is the number of commits
 git clone -q https://github.com/LyraVoid/FinaSU kernel/KernelSU || exit 1
