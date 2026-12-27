@@ -1,0 +1,7 @@
+kernel/
+susfs/
+nomount/
+ak3/
+out/
+*.zip
+*.log

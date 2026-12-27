@@ -1,0 +1,66 @@
+# SM-T220 kernel with FinaSU, SUSFS and NoMount
+
+Kernel for the Samsung Galaxy Tab A7 Lite Wi-Fi (SM-T220, gta7litewifi) with LineageOS 22.2.
+It does not work on the LTE models (SM-T225 and SM-T227U).
+
+Download the newest "Build" from Releases and flash the zip in TWRP.
+Keep your original boot.img so you can go back.
+
+## Folders and files
+
+| File | What it is |
+|---|---|
+| versions/ | version of FinaSU, SUSFS and NoMount that gets built |
+| patches/finasu.patch | makes FinaSU work on kernel 4.19 without kprobes |
+| patches/tablet.patch | changes to the tablet's kernel source |
+| stock-config.txt | settings of the original kernel |
+| setup.sh | downloads the sources and applies the patches |
+| build.sh | builds the kernel and makes the zip |
+| check.sh | looks for the mistakes that broke older versions |
+| update.sh | looks for a new version of one part |
+
+## Automatic updates
+
+Every Monday GitHub looks for new versions. Each new version gets its own test build and an issue here:
+
+- **It builds:** the issue has a link to the test zip and a link to merge it. Test it on the tablet first.
+- **It does not build:** the issue has the end of the log. The patches need changes for that version.
+
+Nothing changes in main by itself. When you merge an update, a normal build is made.
+You can also start both by hand in the Actions tab.
+GitHub turns off the Monday check if the repository has no activity for 60 days. You can turn it on again in the Actions tab.
+
+## Build it on a PC
+
+Ubuntu 24.04 or WSL, about 20 GB of free space, and keep the folder inside WSL (not in /mnt/c).
+
+    ./setup.sh
+    ./build.sh
+
+## Things to remember when fixing the patches
+
+- Use this exact kernel source. The gta7lite ot8 source boots but restarts after about 40 seconds.
+- Do not use kprobes, they crash this kernel at boot. These are normal calls instead:
+  - `ksu_reboot_hook` in kernel/reboot.c (connects the Manager)
+  - `ksu_handle_input_handle_event` in drivers/input/input.c (safe mode keys)
+  - `ksu_avc_spoof_hook` in security/selinux/avc.c
+  - the tracepoint part of syscall_hook_manager.c
+- With SUSFS on, FinaSU skips the setresuid hook. It has to stay on or the Manager says "Unsupported".
+- `ksu_handle_sys_reboot` has to be called in kernel/reboot.c or the Manager does not show SUSFS.
+- patch_memory.c needs the change for section mappings (pmd_sect).
+- If the Manager says "Unsupported" after an update, maybe the app is signed with another key.
+  Then `KSU_EXPECTED_SIZE2` and `KSU_EXPECTED_HASH2` in build.sh have to change.
+- The kernel source ignores what init writes to the kernel log (devkmsg_write in kernel/printk/printk.c).
+  Remove that `return len;` for a test build when you need to find a crash.
+
+An older build restarted once 37 seconds after boot and the reason was never found.
+
+## Credits
+
+- Kernel: [gta7lite/android_kernel_samsung_mt6765](https://github.com/gta7lite/android_kernel_samsung_mt6765)
+- FinaSU: [LyraVoid/FinaSU](https://github.com/LyraVoid/FinaSU), and [XiaoMoDian/finasu](https://github.com/XiaoMoDian/finasu) for the 4.19 changes
+- SUSFS: [simonpunk/susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu), patch from [XiaoMoDian/Susfs_and_Nomount-patch](https://github.com/XiaoMoDian/Susfs_and_Nomount-patch)
+- NoMount: [maxsteeel/nomount](https://github.com/maxsteeel/nomount)
+- [AnyKernel3](https://github.com/osm0sis/AnyKernel3)
+
+The kernel patches are GPL-2.0, like the kernel.

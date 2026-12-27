@@ -1,0 +1,40 @@
+name: Build kernel
+
+# builds when the patches or versions change, or by hand from the Actions tab
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'patches/**'
+      - 'versions/**'
+      - '*.sh'
+      - 'stock-config.txt'
+
+permissions:
+  contents: write
+
+concurrency: build
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./setup.sh
+      - run: ./build.sh
+      - name: Make a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip=T220-FinaSU-build${{ github.run_number }}.zip
+          mv T220-FinaSU.zip $zip
+          {
+            echo "Kernel for the SM-T220 (gta7litewifi) only. Flash it in TWRP."
+            echo
+            echo "- FinaSU: $(cat versions/finasu)"
+            echo "- SUSFS: $(grep -oP 'SUSFS_VERSION "\K[^"]+' kernel/include/linux/susfs.h)"
+            echo "- NoMount: $(git -C nomount describe --tags)"
+          } > notes.md
+          gh release create build-${{ github.run_number }} $zip --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md

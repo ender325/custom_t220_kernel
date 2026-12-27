@@ -1,0 +1,97 @@
+name: Look for updates
+
+# every Monday it looks for new versions and makes a test build of each one
+# nothing goes to main until you merge it
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '37 7 * * 1'
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency: update
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [finasu, susfs, nomount]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Look for a new version
+        id: look
+        run: |
+          ./update.sh $PART
+          if git diff --quiet versions; then
+            echo "Nothing new"
+            exit 0
+          fi
+          new=$(cut -c1-12 versions/$PART)
+          title="New $PART version: $new"
+          # skip it if there is already an issue about this version
+          if gh issue list --state all --limit 200 --json title --jq '.[].title' | grep -qxF "$title"; then
+            echo "Already reported"
+            exit 0
+          fi
+          echo "new=$new" >> $GITHUB_OUTPUT
+          echo "title=$title" >> $GITHUB_OUTPUT
+
+      - name: Build
+        id: build
+        if: steps.look.outputs.new
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          (./setup.sh && ./build.sh) 2>&1 | tee build.log
+
+      - name: Publish the test build
+        if: steps.look.outputs.new && steps.build.outcome == 'success'
+        env:
+          NEW: ${{ steps.look.outputs.new }}
+          TITLE: ${{ steps.look.outputs.title }}
+        run: |
+          branch=update-$PART-$NEW
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b $branch
+          git commit -m "Update $PART to $NEW" versions
+          git push -f origin $branch
+          mv T220-FinaSU.zip T220-test-$PART-$NEW.zip
+          gh release create test-$PART-$NEW T220-test-$PART-$NEW.zip --prerelease --target $branch --title "TEST: $PART $NEW" --notes "Nobody has tried this on a tablet yet. Keep the last good zip."
+          {
+            echo "It builds and the checks passed, but it still has to be tested on the tablet."
+            echo
+            echo "1. Flash the zip: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/test-$PART-$NEW"
+            echo "2. See that the Manager says Working and shows SUSFS, and that an app can get root."
+            echo "3. Reboot 4 or 5 times and wait 2 minutes after unlocking."
+            echo "4. If all is good, merge it: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch?expand=1"
+            if [ $PART = finasu ]; then
+              echo
+              echo "Install the FinaSU Manager app of the same version."
+            fi
+          } > issue.md
+          gh issue create --title "$TITLE" --body-file issue.md
+
+      - name: Report that it does not build
+        if: steps.look.outputs.new && steps.build.outcome == 'failure'
+        env:
+          TITLE: ${{ steps.look.outputs.title }}
+        run: |
+          {
+            echo "This version does not build yet. The patches need changes. main still has the old version."
+            echo
+            echo '```'
+            tail -40 build.log
+            echo '```'
+            echo "Full log: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > issue.md
+          gh issue create --title "$TITLE" --body-file issue.md
