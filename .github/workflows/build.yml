@@ -31,7 +31,11 @@ jobs:
           zip=T220-FinaSU-build${{ github.run_number }}.zip
           mv T220-FinaSU.zip $zip
           {
-            echo "Kernel for the SM-T220 (gta7litewifi) only. Flash it in TWRP."
+            echo "**Only for the SM-T220 (gta7litewifi) with LineageOS 22.2 (Android 15).** It was not tested on anything else."
+            echo
+            echo "Do not flash it on stock Samsung firmware, GSIs, other ROMs or the LTE models (SM-T225, SM-T227U). The tablet may not boot."
+            echo
+            echo "Back up your boot partition first, then flash the zip in TWRP."
             echo
             echo "- FinaSU: $(cat versions/finasu)"
             echo "- SUSFS: $(grep -oP 'SUSFS_VERSION "\K[^"]+' kernel/include/linux/susfs.h)"

@@ -65,7 +65,7 @@ jobs:
           git commit -m "Update $PART to $NEW" versions
           git push -f origin $branch
           mv T220-FinaSU.zip T220-test-$PART-$NEW.zip
-          gh release create test-$PART-$NEW T220-test-$PART-$NEW.zip --prerelease --target $branch --title "TEST: $PART $NEW" --notes "Nobody has tried this on a tablet yet. Keep the last good zip."
+          gh release create test-$PART-$NEW T220-test-$PART-$NEW.zip --prerelease --target $branch --title "TEST: $PART $NEW" --notes "Nobody has tried this on a tablet yet. Only for the SM-T220 with LineageOS 22.2, not for stock firmware, GSIs, other ROMs or the LTE models. Keep the last good zip."
           {
             echo "It builds and the checks passed, but it still has to be tested on the tablet."
             echo

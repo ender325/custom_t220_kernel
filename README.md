@@ -1,10 +1,21 @@
 # SM-T220 kernel with FinaSU, SUSFS and NoMount
 
-Kernel for the Samsung Galaxy Tab A7 Lite Wi-Fi (SM-T220, gta7litewifi) with LineageOS 22.2.
-It does not work on the LTE models (SM-T225 and SM-T227U).
+Kernel for the Samsung Galaxy Tab A7 Lite Wi-Fi (SM-T220, gta7litewifi).
+
+> **Only for LineageOS 22.2 (Android 15).** It was only tested on the unofficial gta7litewifi build of it,
+> with the T220XXSAEYE4 firmware.
+>
+> **Do not flash it on:**
+> - stock Samsung firmware (One UI)
+> - GSIs
+> - other ROMs or other Android versions
+> - the LTE models (SM-T225 and SM-T227U)
+>
+> It is made from the kernel source of that LineageOS build, so on anything else the tablet may not boot.
+> Back up your boot partition in TWRP first. If it does not boot, restore that backup.
 
 Download the newest "Build" from Releases and flash the zip in TWRP.
-Keep your original boot.img so you can go back.
+Keep your original boot.img so you can go back. You flash it at your own risk.
 
 ## Folders and files
 
