@@ -71,8 +71,6 @@ Ubuntu 24.04 or WSL, about 20 GB of free space, and keep the folder inside WSL (
 - Linux 4.19.337 needs the fix in `netlink_dump` (net/netlink/af_netlink.c) or Wi-Fi does not turn on.
 - The storage code (ext4, f2fs, mmc, block, fuse) is still the 4.19.325 one, so the newer fixes for it are not here.
 
-An older build restarted once 37 seconds after boot and the reason was never found.
-
 ## Credits
 
 - Kernel: [gta7lite/android_kernel_samsung_mt6765](https://github.com/gta7lite/android_kernel_samsung_mt6765)
