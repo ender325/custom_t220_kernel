@@ -45579,7 +45579,7 @@ index 58ba402bc..48725d417 100644
  
  	return 0;
 diff --git a/net/netlink/af_netlink.c b/net/netlink/af_netlink.c
-index 8c397697e..fae8582ce 100644
+index 8c397697e..48d57be2a 100644
 --- a/net/netlink/af_netlink.c
 +++ b/net/netlink/af_netlink.c
 @@ -387,7 +387,6 @@ static void netlink_skb_set_owner_r(struct sk_buff *skb, struct sock *sk)
@@ -45770,11 +45770,11 @@ index 8c397697e..fae8582ce 100644
  {
  	struct netlink_sock *nlk = nlk_sk(sk);
 +	unsigned int rmem, rcvbuf;
-+
-+	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
-+	rcvbuf = READ_ONCE(sk->sk_rcvbuf);
  
 -	if (atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf &&
++	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
++	rcvbuf = READ_ONCE(sk->sk_rcvbuf);
++
 +	if ((rmem != skb->truesize || rmem <= rcvbuf) &&
  	    !test_bit(NETLINK_S_CONGESTED, &nlk->state)) {
  		netlink_skb_set_owner_r(skb, sk);
@@ -45830,12 +45830,15 @@ index 8c397697e..fae8582ce 100644
  	/* NLMSG_GOODSIZE is small to avoid high order allocations being
  	 * required, but it makes sense to _attempt_ a 16K bytes allocation
  	 * to reduce number of system calls on dump operations, if user
-@@ -2200,6 +2241,12 @@ static int netlink_dump(struct sock *sk)
+@@ -2200,6 +2241,15 @@ static int netlink_dump(struct sock *sk)
  	if (!skb)
  		goto errout_skb;
  
 +	rmem = atomic_add_return(skb->truesize, &sk->sk_rmem_alloc);
-+	if (rmem >= READ_ONCE(sk->sk_rcvbuf)) {
++	/* only count what was already waiting, Android's wificond has a small
++	 * buffer and Wi-Fi does not turn on if the first reply is refused
++	 */
++	if (rmem - skb->truesize >= READ_ONCE(sk->sk_rcvbuf)) {
 +		atomic_sub(skb->truesize, &sk->sk_rmem_alloc);
 +		goto errout_skb;
 +	}
@@ -45843,7 +45846,7 @@ index 8c397697e..fae8582ce 100644
  	/* Trim skb to allocated size. User is expected to provide buffer as
  	 * large as max(min_dump_alloc, 16KiB (mac_recvmsg_len capped at
  	 * netlink_recvmsg())). dump will pack as many smaller messages as
-@@ -2610,12 +2657,19 @@ static int netlink_seq_show(struct seq_file *seq, void *v)
+@@ -2610,12 +2660,19 @@ static int netlink_seq_show(struct seq_file *seq, void *v)
  	} else {
  		struct sock *s = v;
  		struct netlink_sock *nlk = nlk_sk(s);
