@@ -56,7 +56,7 @@ Ubuntu 24.04 or WSL, about 20 GB of free space, and keep the folder inside WSL (
   - `ksu_reboot_hook` in kernel/reboot.c (connects the Manager)
   - `ksu_handle_input_handle_event` in drivers/input/input.c (safe mode keys)
   - `ksu_avc_spoof_hook` in security/selinux/avc.c
-  - the tracepoint part of syscall_hook_manager.c
+  - `ksu_tp_change_begin` and `ksu_tp_change_end` in kernel/tracepoint.c (without them every app is slowed down)
 - With SUSFS on, FinaSU skips the setresuid hook. It has to stay on or the Manager says "Unsupported".
 - `ksu_handle_sys_reboot` has to be called in kernel/reboot.c or the Manager does not show SUSFS.
 - patch_memory.c needs the change for section mappings (pmd_sect).

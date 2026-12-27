@@ -1,8 +1,30 @@
+diff --git a/arch/arm64/Makefile b/arch/arm64/Makefile
+index fedac2097..dc54398d2 100644
+--- a/arch/arm64/Makefile
++++ b/arch/arm64/Makefile
+@@ -50,6 +50,8 @@ $(warning Detected assembler with broken .inst; disassembly will be unreliable)
+ endif
+ 
+ KBUILD_CFLAGS	+= -mgeneral-regs-only $(lseinstr) $(brokengasinst) $(compat_vdso)
++# all the cores of this tablet are Cortex-A53
++KBUILD_CFLAGS	+= $(call cc-option,-mtune=cortex-a53)
+ KBUILD_CFLAGS	+= -fno-asynchronous-unwind-tables
+ KBUILD_CFLAGS	+= $(call cc-disable-warning, psabi)
+ KBUILD_AFLAGS	+= $(lseinstr) $(brokengasinst) $(compat_vdso)
 diff --git a/arch/arm64/configs/finasu.config b/arch/arm64/configs/finasu.config
-index b2593786c..01146eb47 100644
+index b2593786c..260d768e9 100644
 --- a/arch/arm64/configs/finasu.config
 +++ b/arch/arm64/configs/finasu.config
-@@ -16,3 +16,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+@@ -7,7 +7,7 @@ CONFIG_KSU_SUSFS_SUS_PATH=y
+ CONFIG_KSU_SUSFS_SUS_MOUNT=y
+ CONFIG_KSU_SUSFS_SUS_KSTAT=y
+ CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+-CONFIG_KSU_SUSFS_ENABLE_LOG=y
++# CONFIG_KSU_SUSFS_ENABLE_LOG is not set
+ CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+ CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+ CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+@@ -16,3 +16,12 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
  CONFIG_NOMOUNT=y
  CONFIG_LOCALVERSION=""
  # CONFIG_LOCALVERSION_AUTO is not set
@@ -12,6 +34,9 @@ index b2593786c..01146eb47 100644
 +CONFIG_UCLAMP_MAP_OPP=y
 +CONFIG_SLAB_FREELIST_RANDOM=y
 +CONFIG_SLAB_FREELIST_HARDENED=y
++# CONFIG_FUNCTION_TRACER is not set
++# CONFIG_NTFS_DEBUG is not set
++# CONFIG_MTK_ICE_DEBUG is not set
 diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
 index c9b9a4c31..e07287a5f 100644
 --- a/drivers/cpufreq/cpufreq.c
@@ -1145,6 +1170,56 @@ index 218b4c5ce..351c81195 100644
  
  	result = TRACE_SIGNAL_IGNORED;
  	if (!prepare_signal(sig, t,
+diff --git a/kernel/tracepoint.c b/kernel/tracepoint.c
+index 625297a9c..63f846602 100644
+--- a/kernel/tracepoint.c
++++ b/kernel/tracepoint.c
+@@ -53,6 +53,15 @@ static LIST_HEAD(tracepoint_module_list);
+  */
+ static DEFINE_MUTEX(tracepoints_mutex);
+ 
++#ifdef CONFIG_KSU
++/* the root code has to know when somebody else starts tracing system calls */
++extern void ksu_tp_change_begin(struct tracepoint *tp);
++extern void ksu_tp_change_end(struct tracepoint *tp);
++#else
++static inline void ksu_tp_change_begin(struct tracepoint *tp) { }
++static inline void ksu_tp_change_end(struct tracepoint *tp) { }
++#endif
++
+ static struct rcu_head *early_probes;
+ static bool ok_to_free_tracepoints;
+ 
+@@ -371,7 +380,9 @@ int tracepoint_probe_register_prio_may_exist(struct tracepoint *tp, void *probe,
+ 	tp_func.func = probe;
+ 	tp_func.data = data;
+ 	tp_func.prio = prio;
++	ksu_tp_change_begin(tp);
+ 	ret = tracepoint_add_func(tp, &tp_func, prio, false);
++	ksu_tp_change_end(tp);
+ 	mutex_unlock(&tracepoints_mutex);
+ 	return ret;
+ }
+@@ -400,7 +411,9 @@ int tracepoint_probe_register_prio(struct tracepoint *tp, void *probe,
+ 	tp_func.func = probe;
+ 	tp_func.data = data;
+ 	tp_func.prio = prio;
++	ksu_tp_change_begin(tp);
+ 	ret = tracepoint_add_func(tp, &tp_func, prio, true);
++	ksu_tp_change_end(tp);
+ 	mutex_unlock(&tracepoints_mutex);
+ 	return ret;
+ }
+@@ -440,7 +453,9 @@ int tracepoint_probe_unregister(struct tracepoint *tp, void *probe, void *data)
+ 	mutex_lock(&tracepoints_mutex);
+ 	tp_func.func = probe;
+ 	tp_func.data = data;
++	ksu_tp_change_begin(tp);
+ 	ret = tracepoint_remove_func(tp, &tp_func);
++	ksu_tp_change_end(tp);
+ 	mutex_unlock(&tracepoints_mutex);
+ 	return ret;
+ }
 diff --git a/mm/cma.c b/mm/cma.c
 index 4ae61aea5..c14ab1126 100644
 --- a/mm/cma.c

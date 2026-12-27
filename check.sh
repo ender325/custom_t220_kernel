@@ -4,7 +4,7 @@ cd "$(dirname "$0")/out" || exit 1
 export PATH=/usr/lib/llvm-19/bin:$PATH
 bad=0
 
-for f in ksu_reboot_hook ksu_handle_sys_reboot ksu_hook_setresuid ksu_avc_spoof_hook susfs_init nomount_init; do
+for f in ksu_reboot_hook ksu_handle_sys_reboot ksu_hook_setresuid ksu_avc_spoof_hook ksu_tp_change_begin susfs_init nomount_init; do
     if ! grep -q " $f$" System.map; then
         echo "missing in the kernel: $f"
         bad=1
