@@ -28,6 +28,8 @@ cp nomount/kernel/src/* kernel/fs/nomount/ || exit 1
 
 # what this tablet needs
 git -C kernel apply ../patches/tablet.patch || exit 1
+# speed, frame pacing, crash messages and memory protection
+git -C kernel apply ../patches/extra.patch || exit 1
 
 # FinaSU, the full history is needed because the version is the number of commits
 git clone -q https://github.com/LyraVoid/FinaSU kernel/KernelSU || exit 1

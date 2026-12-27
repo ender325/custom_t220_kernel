@@ -24,6 +24,7 @@ Keep your original boot.img so you can go back. You flash it at your own risk.
 | versions/ | version of FinaSU, SUSFS and NoMount that gets built |
 | patches/finasu.patch | makes FinaSU work on kernel 4.19 without kprobes |
 | patches/tablet.patch | changes to the tablet's kernel source |
+| patches/extra.patch | speed, frame pacing, crash messages and memory protection |
 | stock-config.txt | settings of the original kernel |
 | setup.sh | downloads the sources and applies the patches |
 | build.sh | builds the kernel and makes the zip |
@@ -72,6 +73,7 @@ An older build restarted once 37 seconds after boot and the reason was never fou
 - FinaSU: [LyraVoid/FinaSU](https://github.com/LyraVoid/FinaSU), and [XiaoMoDian/finasu](https://github.com/XiaoMoDian/finasu) for the 4.19 changes
 - SUSFS: [simonpunk/susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu), patch from [XiaoMoDian/Susfs_and_Nomount-patch](https://github.com/XiaoMoDian/Susfs_and_Nomount-patch)
 - NoMount: [maxsteeel/nomount](https://github.com/maxsteeel/nomount)
+- Frame pacing and small fixes: [senposage/T227U-KernelSU-Next](https://github.com/senposage/T227U-KernelSU-Next)
 - [AnyKernel3](https://github.com/osm0sis/AnyKernel3)
 
 The kernel patches are GPL-2.0, like the kernel.

@@ -1,0 +1,1173 @@
+diff --git a/arch/arm64/configs/finasu.config b/arch/arm64/configs/finasu.config
+index b2593786c..01146eb47 100644
+--- a/arch/arm64/configs/finasu.config
++++ b/arch/arm64/configs/finasu.config
+@@ -16,3 +16,9 @@ CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER=y
+ CONFIG_NOMOUNT=y
+ CONFIG_LOCALVERSION=""
+ # CONFIG_LOCALVERSION_AUTO is not set
++CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y
++# CONFIG_CC_OPTIMIZE_FOR_SIZE is not set
++CONFIG_CPU_FREQ_STAT=y
++CONFIG_UCLAMP_MAP_OPP=y
++CONFIG_SLAB_FREELIST_RANDOM=y
++CONFIG_SLAB_FREELIST_HARDENED=y
+diff --git a/drivers/cpufreq/cpufreq.c b/drivers/cpufreq/cpufreq.c
+index c9b9a4c31..e07287a5f 100644
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -1104,7 +1104,7 @@ static struct cpufreq_policy *cpufreq_policy_alloc(unsigned int cpu)
+ 	if (!policy)
+ 		return NULL;
+ 
+-	if (!alloc_cpumask_var(&policy->cpus, GFP_KERNEL))
++	if (!zalloc_cpumask_var(&policy->cpus, GFP_KERNEL))
+ 		goto err_free_policy;
+ 
+ 	if (!zalloc_cpumask_var(&policy->related_cpus, GFP_KERNEL))
+@@ -1113,6 +1113,14 @@ static struct cpufreq_policy *cpufreq_policy_alloc(unsigned int cpu)
+ 	if (!zalloc_cpumask_var(&policy->real_cpus, GFP_KERNEL))
+ 		goto err_free_rcpumask;
+ 
++	INIT_LIST_HEAD(&policy->policy_list);
++	init_rwsem(&policy->rwsem);
++	spin_lock_init(&policy->transition_lock);
++	init_waitqueue_head(&policy->transition_wait);
++	init_completion(&policy->kobj_unregister);
++	INIT_WORK(&policy->update, handle_update);
++	policy->cpu = cpu;
++
+ 	ret = kobject_init_and_add(&policy->kobj, &ktype_cpufreq,
+ 				   cpufreq_global_kobject, "policy%u", cpu);
+ 	if (ret) {
+@@ -1121,14 +1129,6 @@ static struct cpufreq_policy *cpufreq_policy_alloc(unsigned int cpu)
+ 		goto err_free_real_cpus;
+ 	}
+ 
+-	INIT_LIST_HEAD(&policy->policy_list);
+-	init_rwsem(&policy->rwsem);
+-	spin_lock_init(&policy->transition_lock);
+-	init_waitqueue_head(&policy->transition_wait);
+-	init_completion(&policy->kobj_unregister);
+-	INIT_WORK(&policy->update, handle_update);
+-
+-	policy->cpu = cpu;
+ 	return policy;
+ 
+ err_free_real_cpus:
+diff --git a/drivers/gpu/mediatek/ged/src/ged_bridge.c b/drivers/gpu/mediatek/ged/src/ged_bridge.c
+index 49031da36..abf3f1e62 100644
+--- a/drivers/gpu/mediatek/ged/src/ged_bridge.c
++++ b/drivers/gpu/mediatek/ged/src/ged_bridge.c
+@@ -144,6 +144,13 @@ int ged_bridge_gpu_timestamp(
+ 					psGpuBeginINT->i32FrameID,
+ 					psGpuBeginINT->fence_fd,
+ 					psGpuBeginINT->QedBuffer_length);
++#if defined(CONFIG_MTK_FPSGO_V3) && defined(CONFIG_MACH_MT6765)
++			if (psGpuBeginOUT->eError == GED_OK &&
++			    psGpuBeginINT->QedBuffer_length >= 0 &&
++			    !psGpuBeginINT->isSF)
++				fpsgo_ged_queue_frame(psGpuBeginINT->pid,
++					psGpuBeginINT->ullWnd);
++#endif
+ 		} else {
+ 			psGpuBeginOUT->eError =
+ 				ged_kpi_acquire_buffer_ts(psGpuBeginINT->pid,
+diff --git a/drivers/hid/hid-core.c b/drivers/hid/hid-core.c
+index eb2bdf2af..69acc96ae 100644
+--- a/drivers/hid/hid-core.c
++++ b/drivers/hid/hid-core.c
+@@ -1592,6 +1592,13 @@ int hid_report_raw_event(struct hid_device *hid, int type, u8 *data, u32 size,
+ 	u8 *cdata = data;
+ 	int ret = 0;
+ 
++	/* Backport 4f9f722a64fe: numbered reports need a report-ID byte. */
++	if (report_enum->numbered && size < 1) {
++		hid_warn_ratelimited(hid,
++			"Event data for numbered report is too short %d\n", size);
++		return -EINVAL;
++	}
++
+ 	report = hid_get_report(report_enum, data);
+ 	if (!report)
+ 		goto out;
+diff --git a/drivers/misc/mediatek/include/mt-plat/fpsgo_common.h b/drivers/misc/mediatek/include/mt-plat/fpsgo_common.h
+index 42800dda7..bb62762fa 100644
+--- a/drivers/misc/mediatek/include/mt-plat/fpsgo_common.h
++++ b/drivers/misc/mediatek/include/mt-plat/fpsgo_common.h
+@@ -10,6 +10,10 @@
+ #include <linux/ktime.h>
+ #include <linux/fs.h>
+ 
++#if defined(CONFIG_MTK_FPSGO_V3) && defined(CONFIG_MACH_MT6765)
++void fpsgo_ged_queue_frame(int owner_pid, u64 window_id);
++#endif
++
+ struct fps_level {
+ 	int start;
+ 	int end;
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/base/src/fpsgo_base.c b/drivers/misc/mediatek/performance/fpsgo_v3/base/src/fpsgo_base.c
+index 01201ce1d..fc15348d9 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/base/src/fpsgo_base.c
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/base/src/fpsgo_base.c
+@@ -528,7 +528,7 @@ void fpsgo_check_thread_status(void)
+ 
+ 		fpsgo_thread_lock(&iter->thr_mlock);
+ 
+-		if (iter->t_enqueue_start < expire_ts) {
++		if (max(iter->t_enqueue_start, iter->t_enqueue_end) < expire_ts) {
+ 			if (iter->pid == temp_max_pid &&
+ 				iter->buffer_id == temp_max_bufid)
+ 				check_max_blc = 1;
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/composer/include/fps_composer.h b/drivers/misc/mediatek/performance/fpsgo_v3/composer/include/fps_composer.h
+index 7ed4c2dcf..2ee196e87 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/composer/include/fps_composer.h
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/composer/include/fps_composer.h
+@@ -7,6 +7,8 @@
+ 
+ #include <linux/rbtree.h>
+ 
++struct xgf_runtime_sample;
++
+ enum FPSGO_COM_ERROR {
+ 	FPSGO_COM_IS_RENDER,
+ 	FPSGO_COM_TASK_NOT_EXIST,
+@@ -34,7 +36,10 @@ void fpsgo_ctrl2comp_dequeue_start(int pid,
+ 			unsigned long long identifier);
+ void fpsgo_ctrl2comp_enqueue_end(int pid,
+ 			unsigned long long enqueue_end_time,
+-			unsigned long long identifier);
++			unsigned long long identifier,
++			const struct xgf_runtime_sample *sample);
++void fpsgo_ctrl2comp_ged_frame(int pid, u64 ts, u64 window_id,
++			const struct xgf_runtime_sample *sample);
+ void fpsgo_ctrl2comp_enqueue_start(int pid,
+ 			unsigned long long enqueue_start_time,
+ 			unsigned long long identifier);
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/composer/src/fps_composer.c b/drivers/misc/mediatek/performance/fpsgo_v3/composer/src/fps_composer.c
+index e6bba825d..06929a7a1 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/composer/src/fps_composer.c
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/composer/src/fps_composer.c
+@@ -265,7 +265,7 @@ void fpsgo_ctrl2comp_enqueue_start(int pid,
+ 		xgf_ret =
+ 			fpsgo_comp2xgf_qudeq_notify(pid, f_render->buffer_id,
+ 					XGF_QUEUE_START, NULL, NULL,
+-					enqueue_start_time);
++					enqueue_start_time, NULL);
+ 		break;
+ 	case BY_PASS_TYPE:
+ 		f_render->t_enqueue_start = enqueue_start_time;
+@@ -280,15 +280,50 @@ void fpsgo_ctrl2comp_enqueue_start(int pid,
+ 	fpsgo_thread_unlock(&f_render->thr_mlock);
+ }
+ 
++static void fpsgo_com_queue_end(struct render_info *render, u64 ts,
++	const struct xgf_runtime_sample *sample)
++{
++	unsigned long long running_time = 0;
++	unsigned long long mid = 0;
++	int pid = render->pid;
++
++	if (ts <= render->t_enqueue_end)
++		return;
++	if (render->t_enqueue_end)
++		render->Q2Q_time = ts - render->t_enqueue_end;
++	render->t_enqueue_end = ts;
++
++	if (render->t_enqueue_start) {
++		render->enqueue_length = ts - render->t_enqueue_start;
++		FPSGO_COM_TRACE("pid[%d] type[%d] enqueue_e:%llu enqueue_l:%llu",
++			pid, render->frame_type, ts, render->enqueue_length);
++	}
++
++	fpsgo_comp2xgf_qudeq_notify(pid, render->buffer_id, XGF_QUEUE_END,
++		&running_time, &mid, ts, sample);
++	render->running_time = running_time;
++	render->mid = mid;
++
++	fpsgo_comp2fbt_frame_start(render, ts);
++	fpsgo_comp2fstb_queue_time_update(pid, render->buffer_id,
++		render->frame_type, ts, render->api);
++
++	if (render->t_enqueue_start) {
++		fpsgo_comp2fstb_enq_end(pid, render->buffer_id,
++			render->enqueue_length);
++		fpsgo_systrace_c_fbt_gm(-300, 0, render->enqueue_length,
++			"%d_%d-enqueue_length", pid, render->frame_type);
++	}
++
++	fpsgo_comp2minitop_queue_update(ts);
++}
++
+ void fpsgo_ctrl2comp_enqueue_end(int pid,
+ 	unsigned long long enqueue_end_time,
+-	unsigned long long identifier)
++	unsigned long long identifier, const struct xgf_runtime_sample *sample)
+ {
+ 	struct render_info *f_render;
+-	int xgf_ret = 0;
+ 	int check_render;
+-	unsigned long long running_time = 0;
+-	unsigned long long mid = 0;
+ 	int ret;
+ 
+ 	FPSGO_COM_TRACE("%s pid[%d] id %llu", __func__, pid, identifier);
+@@ -328,39 +363,7 @@ void fpsgo_ctrl2comp_enqueue_end(int pid,
+ 
+ 	switch (f_render->frame_type) {
+ 	case NON_VSYNC_ALIGNED_TYPE:
+-		if (f_render->t_enqueue_end)
+-			f_render->Q2Q_time =
+-				enqueue_end_time - f_render->t_enqueue_end;
+-		f_render->t_enqueue_end = enqueue_end_time;
+-		f_render->enqueue_length =
+-			enqueue_end_time - f_render->t_enqueue_start;
+-		FPSGO_COM_TRACE(
+-			"pid[%d] type[%d] enqueue_e:%llu enqueue_l:%llu",
+-			pid, f_render->frame_type,
+-			enqueue_end_time, f_render->enqueue_length);
+-
+-		xgf_ret =
+-			fpsgo_comp2xgf_qudeq_notify(pid, f_render->buffer_id,
+-					XGF_QUEUE_END, &running_time, &mid,
+-					enqueue_end_time);
+-		if (running_time != 0)
+-			f_render->running_time = running_time;
+-		f_render->mid = mid;
+-
+-		fpsgo_comp2fbt_frame_start(f_render,
+-				enqueue_end_time);
+-
+-		fpsgo_comp2fstb_queue_time_update(pid,
+-			f_render->buffer_id,
+-			f_render->frame_type,
+-			enqueue_end_time,
+-			f_render->api);
+-		fpsgo_comp2fstb_enq_end(f_render->pid,
+-			f_render->buffer_id,
+-			f_render->enqueue_length);
+-		fpsgo_comp2minitop_queue_update(enqueue_end_time);
+-		fpsgo_systrace_c_fbt_gm(-300, 0, f_render->enqueue_length,
+-			"%d_%d-enqueue_length", pid, f_render->frame_type);
++		fpsgo_com_queue_end(f_render, enqueue_end_time, sample);
+ 		break;
+ 	case BY_PASS_TYPE:
+ 		break;
+@@ -372,6 +375,41 @@ void fpsgo_ctrl2comp_enqueue_end(int pid,
+ 	fpsgo_thread_unlock(&f_render->thr_mlock);
+ 
+ }
++void fpsgo_ctrl2comp_ged_frame(int pid, u64 ts, u64 window_id,
++	const struct xgf_runtime_sample *sample)
++{
++	/* Keep the GED render key separate from the legacy queue mapping. */
++	u64 identifier = window_id ^ BIT_ULL(47);
++	struct render_info *render;
++
++	if (fpsgo_com_check_is_surfaceflinger(pid) != FPSGO_COM_IS_RENDER)
++		return;
++
++	fpsgo_render_tree_lock(__func__);
++	render = fpsgo_search_and_add_render_info(pid, identifier, 1);
++	if (!render) {
++		fpsgo_render_tree_unlock(__func__);
++		return;
++	}
++	fpsgo_thread_lock(&render->thr_mlock);
++	fpsgo_render_tree_unlock(__func__);
++
++	if (render->identifier != identifier || render->t_enqueue_start ||
++	    !list_empty(&render->bufferid_list))
++		goto unlock;
++
++	render->buffer_id = window_id;
++	render->queue_SF = 1;
++	render->api = NATIVE_WINDOW_API_EGL;
++	render->frame_type = NON_VSYNC_ALIGNED_TYPE;
++	if (!render->pLoading || !render->p_blc)
++		fpsgo_base2fbt_node_init(render);
++
++	fpsgo_com_queue_end(render, ts, sample);
++
++unlock:
++	fpsgo_thread_unlock(&render->thr_mlock);
++}
+ 
+ void fpsgo_ctrl2comp_dequeue_start(int pid,
+ 	unsigned long long dequeue_start_time,
+@@ -441,7 +479,7 @@ void fpsgo_ctrl2comp_dequeue_start(int pid,
+ 		xgf_ret =
+ 			fpsgo_comp2xgf_qudeq_notify(pid, f_render->buffer_id,
+ 					XGF_DEQUEUE_START, NULL, NULL,
+-					dequeue_start_time);
++					dequeue_start_time, NULL);
+ 		break;
+ 	case BY_PASS_TYPE:
+ 		break;
+@@ -519,7 +557,8 @@ void fpsgo_ctrl2comp_dequeue_end(int pid,
+ 			dequeue_end_time, f_render->dequeue_length);
+ 		xgf_ret =
+ 			fpsgo_comp2xgf_qudeq_notify(pid, f_render->buffer_id,
+-				XGF_DEQUEUE_END, NULL, NULL, dequeue_end_time);
++				XGF_DEQUEUE_END, NULL, NULL,
++				dequeue_end_time, NULL);
+ 		fpsgo_comp2fbt_deq_end(f_render, dequeue_end_time);
+ 		fpsgo_systrace_c_fbt_gm(-300, 0, f_render->dequeue_length,
+ 			"%d_%d-dequeue_length", pid, f_render->frame_type);
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/include/xgf.h b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/include/xgf.h
+index 58163dfe3..8b4eb007b 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/include/xgf.h
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/include/xgf.h
+@@ -101,6 +101,11 @@ struct xgf_ema2_predictor {
+ 	int err_code;
+ };
+ 
++struct xgf_runtime_sample {
++	u64 task_start_time;
++	u64 runtime;
++};
++
+ struct xgf_render {
+ 	struct hlist_node hlist;
+ 	pid_t parent;
+@@ -263,9 +268,10 @@ void fpsgo_ctrl2xgf_switch_xgf(int val);
+ void fpsgo_ctrl2xgf_nn_job_begin(unsigned int tid, unsigned long long mid);
+ int fpsgo_ctrl2xgf_nn_job_end(unsigned int tid, unsigned long long mid);
+ 
++struct xgf_runtime_sample xgf_sample_runtime(pid_t pid);
+ int fpsgo_comp2xgf_qudeq_notify(int rpid, unsigned long long bufID, int cmd,
+ 	unsigned long long *run_time, unsigned long long *mid,
+-	unsigned long long ts);
++	unsigned long long ts, const struct xgf_runtime_sample *sample);
+ void fpsgo_fstb2xgf_do_recycle(int fstb_active);
+ void fpsgo_create_render_dep(void);
+ int has_xgf_dep(pid_t tid);
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/fbt_cpu.c b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/fbt_cpu.c
+index 5b89c4c7d..b911c6556 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/fbt_cpu.c
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/fbt_cpu.c
+@@ -631,19 +631,21 @@ static int __cmp1(const void *a, const void *b)
+ 
+ static void fbt_query_dep_list_loading(struct render_info *thr)
+ {
++	u64 frame_ts;
++
+ 	if (!thr)
+ 		return;
+ 
+ 	if (!thr->dep_valid_size || !thr->dep_arr)
+ 		return;
+ 
+-	if (thr->t_enqueue_start <= thr->dep_loading_ts
+-		|| (thr->dep_loading_ts
+-		&& thr->t_enqueue_start - thr->dep_loading_ts <
+-		(unsigned long long)sampling_period_MS * TIME_MS_TO_NS))
++	frame_ts = thr->t_enqueue_start ?: thr->t_enqueue_end;
++	if (frame_ts <= thr->dep_loading_ts ||
++	    (thr->dep_loading_ts && frame_ts - thr->dep_loading_ts <
++	     (u64)sampling_period_MS * TIME_MS_TO_NS))
+ 		return;
+ 
+-	thr->dep_loading_ts = thr->t_enqueue_start;
++	thr->dep_loading_ts = frame_ts;
+ 	fpsgo_fbt2minitop_query(thr->dep_valid_size, thr->dep_arr);
+ 	fpsgo_fbt2minitop_start(thr->dep_valid_size, thr->dep_arr);
+ }
+@@ -1751,7 +1753,8 @@ static int fbt_boost_policy(
+ 
+ 	fpsgo_systrace_c_fbt(pid, buffer_id, blc_wt, "perf idx");
+ 
+-	if (blc_wt) {
++	/* GED supplies a completion timestamp without enqueue timing. */
++	if (blc_wt && thread_info->t_enqueue_start) {
+ 		unsigned long long targettime_by_fps;
+ 		int temp_target_fps = min_t(int, target_fps,
+ 						TARGET_UNLIMITED_FPS);
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/xgf.c b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/xgf.c
+index 3627fad5b..d788596f3 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/xgf.c
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/fbt/src/xgf.c
+@@ -12,6 +12,7 @@
+ #include <linux/trace_events.h>
+ #include <linux/module.h>
+ #include <linux/sched/clock.h>
++#include <linux/sched/cputime.h>
+ #include <linux/cpumask.h>
+ 
+ #include <mt-plat/fpsgo_common.h>
+@@ -26,6 +27,13 @@
+ #include "fpsgo_base.h"
+ #include "fpsgo_sysfs.h"
+ 
++#define XGF_RUNTIME_IDLE_NS NSEC_PER_SEC
++
++struct xgf_render_runtime {
++	struct xgf_render render;
++	struct xgf_runtime_sample previous;
++};
++
+ static DEFINE_MUTEX(xgf_main_lock);
+ static int xgf_enable;
+ static int xgf_ko_ready;
+@@ -820,6 +828,7 @@ static int xgf_get_render(pid_t rpid, unsigned long long bufID,
+ 	struct xgf_render **ret, int force)
+ {
+ 	struct xgf_render *iter;
++	struct xgf_render_runtime *state;
+ 
+ 	xgf_lockprove(__func__);
+ 
+@@ -838,10 +847,10 @@ static int xgf_get_render(pid_t rpid, unsigned long long bufID,
+ 	if (!force)
+ 		return -EINVAL;
+ 
+-	iter = xgf_alloc(sizeof(*iter));
+-
+-	if (!iter)
++	state = xgf_alloc(sizeof(*state));
++	if (!state)
+ 		return -ENOMEM;
++	iter = &state->render;
+ 
+ 	{
+ 		struct task_struct *tsk;
+@@ -853,7 +862,7 @@ static int xgf_get_render(pid_t rpid, unsigned long long bufID,
+ 		rcu_read_unlock();
+ 
+ 		if (!tsk) {
+-			xgf_free(iter);
++			xgf_free(state);
+ 			return -EINVAL;
+ 		}
+ 
+@@ -1289,22 +1298,26 @@ int fpsgo_fbt2xgf_get_dep_list(int pid, int count,
+ 	return index;
+ }
+ 
++static void xgf_free_render(struct xgf_render *render)
++{
++	xgf_clean_deps_list(render, INNER_DEPS);
++	xgf_clean_deps_list(render, OUTER_DEPS);
++	xgf_clean_deps_list(render, PREVI_DEPS);
++	xgf_reset_render_sector(render);
++	xgf_reset_render_hw_list(render);
++	hlist_del(&render->hlist);
++	xgf_free(container_of(render, struct xgf_render_runtime, render));
++}
++
+ void xgf_reset_renders(void)
+ {
+-	struct xgf_render *r_iter;
+-	struct hlist_node *r_tmp;
++	struct xgf_render *render;
++	struct hlist_node *next;
+ 
+ 	xgf_lockprove(__func__);
+ 
+-	hlist_for_each_entry_safe(r_iter, r_tmp, &xgf_renders, hlist) {
+-		xgf_clean_deps_list(r_iter, INNER_DEPS);
+-		xgf_clean_deps_list(r_iter, OUTER_DEPS);
+-		xgf_clean_deps_list(r_iter, PREVI_DEPS);
+-		xgf_reset_render_sector(r_iter);
+-		xgf_reset_render_hw_list(r_iter);
+-		hlist_del(&r_iter->hlist);
+-		xgf_free(r_iter);
+-	}
++	hlist_for_each_entry_safe(render, next, &xgf_renders, hlist)
++		xgf_free_render(render);
+ 
+ 	xgf_clean_hw_events();
+ }
+@@ -1372,13 +1385,11 @@ void fpsgo_ctrl2xgf_switch_xgf(int val)
+ void fpsgo_fstb2xgf_do_recycle(int fstb_active)
+ {
+ 	unsigned long long now_ts = xgf_get_time();
+-	long long diff, check_period, recycle_period;
++	long long diff, check_period;
+ 	struct xgf_hw_event *hw_iter;
+ 	struct hlist_node *hw_t;
+ 
+-	/* over 1 seconds since last check2recycle */
+ 	check_period = NSEC_PER_SEC;
+-	recycle_period = NSEC_PER_SEC >> 1;
+ 	diff = (long long)now_ts - (long long)last_check2recycle_ts;
+ 
+ 	xgf_trace("xgf_do_recycle now:%llu last_check:%llu fstb_act:%d",
+@@ -1403,6 +1414,17 @@ void fpsgo_fstb2xgf_do_recycle(int fstb_active)
+ 	if (diff < 0LL || diff < check_period)
+ 		goto done;
+ 
++	if (!READ_ONCE(xgf_est_runtime_fp)) {
++		struct xgf_render *render;
++		struct hlist_node *next;
++
++		hlist_for_each_entry_safe(render, next, &xgf_renders, hlist) {
++			if (now_ts > render->queue.end_ts &&
++			    now_ts - render->queue.end_ts > XGF_RUNTIME_IDLE_NS)
++				xgf_free_render(render);
++		}
++	}
++
+ 	hlist_for_each_entry_safe(hw_iter, hw_t, &xgf_hw_events, hlist) {
+ 		diff = (long long)now_ts - (long long)hw_iter->head_ts;
+ 		if (diff < check_period)
+@@ -1520,19 +1542,50 @@ static void xgf_print_debug_log(int rpid,
+ 	return;
+ }
+ 
+-static int xgf_enter_est_runtime(int rpid, struct xgf_render *render,
+-	unsigned long long *runtime, unsigned long long ts)
++struct xgf_runtime_sample xgf_sample_runtime(pid_t pid)
+ {
+-	int ret;
++	struct xgf_runtime_sample sample = { };
++	struct task_struct *task;
+ 
+-	//WARN_ON(!xgf_est_runtime_fp);
++	if (pid <= 0)
++		return sample;
+ 
+-	if (xgf_est_runtime_fp)
+-		ret = xgf_est_runtime_fp(rpid, render, runtime, ts);
+-	else
+-		ret = -ENOENT;
++	rcu_read_lock();
++	task = find_task_by_vpid(pid);
++	if (task) {
++		sample.task_start_time = task->start_time;
++		sample.runtime = task_sched_runtime(task);
++	}
++	rcu_read_unlock();
+ 
+-	return ret;
++	return sample;
++}
++
++static int xgf_enter_est_runtime(struct xgf_render *render,
++	unsigned long long *runtime, u64 ts, u64 prev_ts,
++	const struct xgf_runtime_sample *sample)
++{
++	typeof(xgf_est_runtime_fp) estimate = READ_ONCE(xgf_est_runtime_fp);
++	struct xgf_render_runtime *state =
++		container_of(render, struct xgf_render_runtime, render);
++	struct xgf_runtime_sample prev = state->previous;
++	u64 elapsed = ts - prev_ts;
++
++	if (estimate)
++		return estimate(render->render, render, runtime, ts);
++
++	state->previous = *sample;
++	if (!sample->task_start_time ||
++	    sample->task_start_time != prev.task_start_time ||
++	    elapsed > XGF_RUNTIME_IDLE_NS || sample->runtime < prev.runtime) {
++		render->ema_runtime = 0;
++		return -EAGAIN;
++	}
++
++	/* FBT needs at least the render thread for a per-task clamp. */
++	xgf_get_dep(render->render, render, OUTER_DEPS, 1);
++	*runtime = min(sample->runtime - prev.runtime, elapsed);
++	return XGF_NOTIFY_OK;
+ }
+ 
+ static int xgf_get_spid(struct xgf_render *render)
+@@ -1608,13 +1661,14 @@ static int xgf_get_spid(struct xgf_render *render)
+ 
+ int fpsgo_comp2xgf_qudeq_notify(int rpid, unsigned long long bufID, int cmd,
+ 	unsigned long long *run_time, unsigned long long *mid,
+-	unsigned long long ts)
++	unsigned long long ts, const struct xgf_runtime_sample *sample)
+ {
+ 	int ret = XGF_NOTIFY_OK;
+ 	struct xgf_render *r, **rrender;
+ 	struct xgf_hw_rec *hr_iter;
+ 	struct hlist_node *hr;
+ 	unsigned long long raw_runtime = 0;
++	u64 prev_queue_end;
+ 	int new_spid;
+ 	unsigned long long t_dequeue_time = 0;
+ 	int do_extra_sub = 0;
+@@ -1646,6 +1700,7 @@ int fpsgo_comp2xgf_qudeq_notify(int rpid, unsigned long long bufID, int cmd,
+ 			ret = XGF_THREAD_NOT_FOUND;
+ 			goto qudeq_notify_err;
+ 		}
++		prev_queue_end = r->queue.end_ts;
+ 		r->queue.end_ts = ts;
+ 		cur_xgf_extra_sub = xgf_extra_sub;
+ 
+@@ -1665,19 +1720,15 @@ int fpsgo_comp2xgf_qudeq_notify(int rpid, unsigned long long bufID, int cmd,
+ 			xgf_trace("xgf extra_sub:%d => %llu", rpid, t_dequeue_time);
+ 		}
+ 
+-		ret = xgf_enter_est_runtime(rpid, r, &raw_runtime, ts);
++		ret = xgf_enter_est_runtime(r, &raw_runtime, ts,
++			prev_queue_end, sample);
+ 
+ 		if (do_extra_sub)
+ 			cur_xgf_extra_sub = 0;
+ 
+-		if (!raw_runtime)
+-			*run_time = raw_runtime;
+-		else {
+-			r->ema_runtime =
+-				xgf_ema_cal(raw_runtime, r->ema_runtime);
+-
+-			*run_time = r->ema_runtime;
+-		}
++		if (!ret || raw_runtime)
++			r->ema_runtime = xgf_ema_cal(raw_runtime, r->ema_runtime);
++		*run_time = (!ret || raw_runtime) ? r->ema_runtime : 0;
+ 
+ 		fpsgo_systrace_c_fbt(rpid, bufID, raw_runtime, "raw_t_cpu");
+ 
+diff --git a/drivers/misc/mediatek/performance/fpsgo_v3/fpsgo_main.c b/drivers/misc/mediatek/performance/fpsgo_v3/fpsgo_main.c
+index b6ca0b0ab..3f2de550e 100644
+--- a/drivers/misc/mediatek/performance/fpsgo_v3/fpsgo_main.c
++++ b/drivers/misc/mediatek/performance/fpsgo_v3/fpsgo_main.c
+@@ -6,6 +6,8 @@
+ #include <linux/unistd.h>
+ #include <linux/module.h>
+ #include <linux/sched.h>
++#include <linux/sched/signal.h>
++#include <linux/cgroup.h>
+ #include <linux/cpufreq.h>
+ #include <linux/topology.h>
+ 
+@@ -28,6 +30,7 @@
+ #define API_READY 0
+ 
+ #define TARGET_UNLIMITED_FPS 240
++#define FPSGO_GED_AUTO (-1)
+ 
+ enum FPSGO_NOTIFIER_PUSH_TYPE {
+ 	FPSGO_NOTIFIER_SWITCH_FPSGO			= 0x00,
+@@ -39,6 +42,7 @@ enum FPSGO_NOTIFIER_PUSH_TYPE {
+ 	FPSGO_NOTIFIER_NN_JOB_END			= 0x06,
+ 	FPSGO_NOTIFIER_GPU_BLOCK			= 0x07,
+ 	FPSGO_NOTIFIER_VSYNC				= 0x08,
++	FPSGO_NOTIFIER_GED_FRAME			= 0x09,
+ };
+ 
+ /* TODO: use union*/
+@@ -46,12 +50,14 @@ struct FPSGO_NOTIFIER_PUSH_TAG {
+ 	enum FPSGO_NOTIFIER_PUSH_TYPE ePushType;
+ 
+ 	int pid;
++	int tgid;
+ 	unsigned long long cur_ts;
+ 
+ 	int enable;
+ 
+ 	int qudeq_cmd;
+ 	unsigned int queue_arg;
++	struct xgf_runtime_sample runtime_sample;
+ 
+ 	unsigned long long bufID;
+ 	int connectedAPI;
+@@ -79,6 +85,9 @@ static int fpsgo_enable;
+ static int fpsgo_force_onoff;
+ static int gpu_boost_enable_perf;
+ static int gpu_boost_enable_camera;
++static int fpsgo_ged_tgid = FPSGO_GED_AUTO;
++module_param_named(ged_tgid, fpsgo_ged_tgid, int, 0600);
++MODULE_PARM_DESC(ged_tgid, "-1 for top app, 0 to disable, positive for one process");
+ 
+ void (*rsu_cpufreq_notifier_fp)(int cluster_id, unsigned long freq);
+ 
+@@ -150,7 +159,8 @@ static void fpsgo_notifier_wq_cb_gblock(int tid, int start)
+ 
+ static void fpsgo_notifier_wq_cb_qudeq(int qudeq,
+ 		unsigned int startend, int cur_pid,
+-		unsigned long long curr_ts, unsigned long long id)
++		unsigned long long curr_ts, unsigned long long id,
++		const struct xgf_runtime_sample *sample)
+ {
+ 	FPSGO_LOGI("[FPSGO_CB] qudeq: %d-%d, pid %d, ts %llu, id %llu\n",
+ 		qudeq, startend, cur_pid, curr_ts, id);
+@@ -169,7 +179,7 @@ static void fpsgo_notifier_wq_cb_qudeq(int qudeq,
+ 			FPSGO_LOGI("[FPSGO_CB] QUEUE End: pid %d\n",
+ 					cur_pid);
+ 			fpsgo_ctrl2comp_enqueue_end(cur_pid, curr_ts,
+-					id);
++					id, sample);
+ 		}
+ 		break;
+ 	case 0:
+@@ -222,6 +232,42 @@ static void fpsgo_notifier_wq_cb_enable(int enable)
+ 	mutex_unlock(&notify_lock);
+ }
+ 
++/* The caller holds rcu_read_lock() across task and cgroup lookups. */
++static bool fpsgo_ged_task_selected(struct task_struct *task, int tgid)
++{
++	int selected = READ_ONCE(fpsgo_ged_tgid);
++#ifdef CONFIG_CPUSETS
++	struct cgroup *cgrp;
++	char path[sizeof("/top-app")];
++#endif
++
++	if (selected != FPSGO_GED_AUTO)
++		return selected > 0 && selected == tgid;
++
++#ifdef CONFIG_CPUSETS
++	cgrp = task_cgroup(task->group_leader, cpuset_cgrp_id);
++	return cgroup_path(cgrp, path, sizeof(path)) == sizeof(path) - 1 &&
++	       !strcmp(path, "/top-app");
++#else
++	return false;
++#endif
++}
++
++static bool fpsgo_ged_frame_selected(const struct FPSGO_NOTIFIER_PUSH_TAG *push)
++{
++	struct task_struct *task;
++	bool selected;
++
++	rcu_read_lock();
++	task = find_task_by_vpid(push->pid);
++	selected = task && task_tgid_nr(task) == push->tgid &&
++		   task->start_time == push->runtime_sample.task_start_time &&
++		   fpsgo_ged_task_selected(task, push->tgid);
++	rcu_read_unlock();
++
++	return selected;
++}
++
+ static void fpsgo_notifier_wq_cb(struct work_struct *psWork)
+ {
+ 	struct FPSGO_NOTIFIER_PUSH_TAG *vpPush =
+@@ -243,7 +289,8 @@ static void fpsgo_notifier_wq_cb(struct work_struct *psWork)
+ 	case FPSGO_NOTIFIER_QUEUE_DEQUEUE:
+ 		fpsgo_notifier_wq_cb_qudeq(vpPush->qudeq_cmd,
+ 				vpPush->queue_arg, vpPush->pid,
+-				vpPush->cur_ts, vpPush->identifier);
++				vpPush->cur_ts, vpPush->identifier,
++				&vpPush->runtime_sample);
+ 		break;
+ 	case FPSGO_NOTIFIER_CONNECT:
+ 		fpsgo_notifier_wq_cb_connect(vpPush->pid,
+@@ -262,6 +309,11 @@ static void fpsgo_notifier_wq_cb(struct work_struct *psWork)
+ 	case FPSGO_NOTIFIER_VSYNC:
+ 		fpsgo_notifier_wq_cb_vsync(vpPush->cur_ts);
+ 		break;
++	case FPSGO_NOTIFIER_GED_FRAME:
++		if (fpsgo_is_enable() && fpsgo_ged_frame_selected(vpPush))
++			fpsgo_ctrl2comp_ged_frame(vpPush->pid, vpPush->cur_ts,
++				vpPush->bufID, &vpPush->runtime_sample);
++		break;
+ 	default:
+ 		FPSGO_LOGE("[FPSGO_CTRL] unhandled push type = %d\n",
+ 				vpPush->ePushType);
+@@ -271,6 +323,42 @@ static void fpsgo_notifier_wq_cb(struct work_struct *psWork)
+ 	fpsgo_free(vpPush, sizeof(struct FPSGO_NOTIFIER_PUSH_TAG));
+ }
+ 
++void fpsgo_ged_queue_frame(int owner_pid, u64 window_id)
++{
++	struct FPSGO_NOTIFIER_PUSH_TAG *push;
++	struct workqueue_struct *wq;
++	int tgid = task_tgid_nr(current);
++	bool selected;
++
++	if (!window_id || (owner_pid > 0 && owner_pid != tgid) ||
++	    !READ_ONCE(fpsgo_enable))
++		return;
++
++	rcu_read_lock();
++	selected = fpsgo_ged_task_selected(current, tgid);
++	rcu_read_unlock();
++	if (!selected)
++		return;
++
++	wq = READ_ONCE(g_psNotifyWorkQueue);
++	if (!wq)
++		return;
++
++	push = fpsgo_alloc_atomic(sizeof(*push));
++	if (!push)
++		return;
++
++	push->ePushType = FPSGO_NOTIFIER_GED_FRAME;
++	push->pid = task_pid_nr(current);
++	push->tgid = tgid;
++	push->bufID = window_id;
++	push->runtime_sample = xgf_sample_runtime(push->pid);
++	push->cur_ts = fpsgo_get_time();
++
++	INIT_WORK(&push->sWork, fpsgo_notifier_wq_cb);
++	queue_work(wq, &push->sWork);
++}
++
+ void fpsgo_notify_qudeq(int qudeq,
+ 		unsigned int startend,
+ 		int pid, unsigned long long id)
+@@ -298,6 +386,9 @@ void fpsgo_notify_qudeq(int qudeq,
+ 		return;
+ 	}
+ 
++	/* Sample at notification time before workqueue latency can skew it. */
++	if (qudeq == 1 && !startend)
++		vpPush->runtime_sample = xgf_sample_runtime(pid);
+ 	cur_ts = fpsgo_get_time();
+ 
+ 	vpPush->ePushType = FPSGO_NOTIFIER_QUEUE_DEQUEUE;
+diff --git a/drivers/mmc/core/bus.c b/drivers/mmc/core/bus.c
+index 24dd789a1..60a3ae9de 100644
+--- a/drivers/mmc/core/bus.c
++++ b/drivers/mmc/core/bus.c
+@@ -421,8 +421,8 @@ void mmc_remove_card(struct mmc_card *card)
+ 			mmc_error_info_stlog(card);
+ 		}
+ 		device_del(&card->dev);
+-		of_node_put(card->dev.of_node);
+ 	}
++	of_node_put(card->dev.of_node);
+ 
+ 	if (host->cqe_enabled) {
+ 		host->cqe_ops->cqe_disable(host);
+diff --git a/drivers/opp/of.c b/drivers/opp/of.c
+index c672cddfa..4766b9bb1 100644
+--- a/drivers/opp/of.c
++++ b/drivers/opp/of.c
+@@ -487,7 +487,7 @@ static int _of_add_opp_table_v1(struct device *dev)
+ 
+ 	val = prop->value;
+ 	while (nr) {
+-		unsigned long freq = be32_to_cpup(val++) * 1000;
++		unsigned long freq = (unsigned long)be32_to_cpup(val++) * 1000;
+ 		unsigned long volt = be32_to_cpup(val++);
+ 
+ 		ret = _opp_add_v1(opp_table, dev, freq, volt, false);
+diff --git a/include/linux/hid.h b/include/linux/hid.h
+index 38c8c7fa9..58ec000b4 100644
+--- a/include/linux/hid.h
++++ b/include/linux/hid.h
+@@ -1208,4 +1208,15 @@ do {									\
+ #define hid_dbg(hid, fmt, arg...)			\
+ 	dev_dbg(&(hid)->dev, fmt, ##arg)
+ 
++#define hid_err_ratelimited(hid, fmt, ...)			\
++	dev_err_ratelimited(&(hid)->dev, fmt, ##__VA_ARGS__)
++#define hid_notice_ratelimited(hid, fmt, ...)		\
++	dev_notice_ratelimited(&(hid)->dev, fmt, ##__VA_ARGS__)
++#define hid_warn_ratelimited(hid, fmt, ...)			\
++	dev_warn_ratelimited(&(hid)->dev, fmt, ##__VA_ARGS__)
++#define hid_info_ratelimited(hid, fmt, ...)			\
++	dev_info_ratelimited(&(hid)->dev, fmt, ##__VA_ARGS__)
++#define hid_dbg_ratelimited(hid, fmt, ...)			\
++	dev_dbg_ratelimited(&(hid)->dev, fmt, ##__VA_ARGS__)
++
+ #endif
+diff --git a/init/Kconfig b/init/Kconfig
+index 4b765dfd0..2ce389513 100644
+--- a/init/Kconfig
++++ b/init/Kconfig
+@@ -730,6 +730,15 @@ config UCLAMP_BUCKETS_COUNT
+ 
+ 	  If in doubt, use the default value.
+ 
++config UCLAMP_MAP_OPP
++	bool "Map utilization clamps to available CPU OPP capacities"
++	depends on UCLAMP_TASK && CPU_FREQ
++	default y
++	help
++	  Round requested utilization clamps up to the next capacity represented
++	  by the active CPUFreq table. This includes the T227U's exposed CPU
++	  overclock bins while preserving CPUFreq policy and thermal ceilings.
++
+ choice
+ 	bool "Configure PELT speed for load/utilization tracking"
+ 	default PELT_HALFLIFE_16
+diff --git a/kernel/printk/printk.c b/kernel/printk/printk.c
+index 271ed051d..1994562bd 100644
+--- a/kernel/printk/printk.c
++++ b/kernel/printk/printk.c
+@@ -1029,8 +1029,9 @@ static ssize_t devkmsg_write(struct kiocb *iocb, struct iov_iter *from)
+ 	size_t len = iov_iter_count(from);
+ 	ssize_t ret = len;
+ 
+-	/* Don't allow userspace to write to /dev/kmesg */
+-	return len;
++	/* only init can write here, so its crash messages stay in the log */
++	if (task_tgid_nr(current) != 1)
++		return len;
+ 
+ 	if (!user || len > LOG_LINE_MAX)
+ 		return -EINVAL;
+diff --git a/kernel/sched/core.c b/kernel/sched/core.c
+index ae6e0e900..ec39eb30a 100644
+--- a/kernel/sched/core.c
++++ b/kernel/sched/core.c
+@@ -9,6 +9,9 @@
+ 
+ #include <linux/nospec.h>
+ 
++#include <linux/cpufreq.h>
++#include <linux/sort.h>
++
+ #include <linux/kcov.h>
+ #include <linux/scs.h>
+ 
+@@ -798,6 +801,107 @@ static struct uclamp_se uclamp_default[UCLAMP_CNT];
+  */
+ DEFINE_STATIC_KEY_FALSE(sched_uclamp_used);
+ 
++#ifdef CONFIG_UCLAMP_MAP_OPP
++#define UCLAMP_OPP_CAPACITY_MAX	64
++
++static DEFINE_MUTEX(uclamp_opp_capacity_lock);
++static unsigned int uclamp_opp_capacity_tbl[UCLAMP_OPP_CAPACITY_MAX];
++static unsigned int uclamp_opp_capacity_count;
++static bool uclamp_opp_capacity_ready;
++
++static int uclamp_opp_capacity_compare(const void *lhs, const void *rhs)
++{
++	unsigned int lhs_cap = *(const unsigned int *)lhs;
++	unsigned int rhs_cap = *(const unsigned int *)rhs;
++
++	if (lhs_cap < rhs_cap)
++		return -1;
++	if (lhs_cap > rhs_cap)
++		return 1;
++	return 0;
++}
++
++void uclamp_init_opp_capacity_tbl(void)
++{
++	struct cpufreq_policy *seen[NR_CPUS] = { NULL };
++	struct cpufreq_policy *policy;
++	struct cpufreq_frequency_table *pos;
++	unsigned int count = 0;
++	unsigned int seen_count = 0;
++	unsigned int cpu, i, max_freq, scale, cap;
++
++	if (READ_ONCE(uclamp_opp_capacity_ready))
++		return;
++
++	mutex_lock(&uclamp_opp_capacity_lock);
++	if (uclamp_opp_capacity_ready)
++		goto out;
++
++	for_each_possible_cpu(cpu) {
++		policy = cpufreq_cpu_get_raw(cpu);
++		if (!policy || !policy->freq_table)
++			continue;
++
++		for (i = 0; i < seen_count; i++)
++			if (seen[i] == policy)
++				break;
++		if (i != seen_count)
++			continue;
++		seen[seen_count++] = policy;
++
++		max_freq = 0;
++		cpufreq_for_each_valid_entry(pos, policy->freq_table)
++			max_freq = max(max_freq, pos->frequency);
++		if (!max_freq)
++			continue;
++
++		scale = arch_scale_cpu_capacity(NULL, cpu);
++		cpufreq_for_each_valid_entry(pos, policy->freq_table) {
++			cap = DIV_ROUND_UP_ULL((u64)pos->frequency * scale,
++					       max_freq);
++			if (count < ARRAY_SIZE(uclamp_opp_capacity_tbl))
++				uclamp_opp_capacity_tbl[count++] = cap;
++		}
++	}
++
++	if (!count)
++		goto out;
++
++	sort(uclamp_opp_capacity_tbl, count,
++	     sizeof(uclamp_opp_capacity_tbl[0]),
++	     uclamp_opp_capacity_compare, NULL);
++
++	uclamp_opp_capacity_count = 1;
++	for (i = 1; i < count; i++)
++		if (uclamp_opp_capacity_tbl[i] !=
++		    uclamp_opp_capacity_tbl[uclamp_opp_capacity_count - 1])
++			uclamp_opp_capacity_tbl[uclamp_opp_capacity_count++] =
++				uclamp_opp_capacity_tbl[i];
++	if (!uclamp_opp_capacity_count)
++		uclamp_opp_capacity_count = 1;
++	uclamp_opp_capacity_tbl[uclamp_opp_capacity_count - 1] =
++		SCHED_CAPACITY_SCALE;
++
++	smp_wmb();
++	WRITE_ONCE(uclamp_opp_capacity_ready, true);
++out:
++	mutex_unlock(&uclamp_opp_capacity_lock);
++}
++
++unsigned int uclamp_map_opp_capacity(unsigned int cap)
++{
++	unsigned int i;
++
++	if (!READ_ONCE(uclamp_opp_capacity_ready) || !cap)
++		return cap;
++
++	for (i = 0; i < READ_ONCE(uclamp_opp_capacity_count); i++)
++		if (uclamp_opp_capacity_tbl[i] >= cap)
++			return uclamp_opp_capacity_tbl[i];
++	return SCHED_CAPACITY_SCALE;
++}
++#endif
++
+ inline void uclamp_se_set(struct uclamp_se *uc_se,
+ 				 unsigned int value, bool user_defined)
+ {
+@@ -1237,6 +1341,12 @@ int sysctl_sched_uclamp_handler(struct ctl_table *table, int write,
+ 		goto undo;
+ 	}
+ 
++	uclamp_init_opp_capacity_tbl();
++	sysctl_sched_uclamp_util_min =
++		uclamp_map_opp_capacity(sysctl_sched_uclamp_util_min);
++	sysctl_sched_uclamp_util_max =
++		uclamp_map_opp_capacity(sysctl_sched_uclamp_util_max);
++
+ 	if (old_min != sysctl_sched_uclamp_util_min) {
+ 		uclamp_se_set(&uclamp_default[UCLAMP_MIN],
+ 			      sysctl_sched_uclamp_util_min, false);
+@@ -1340,12 +1450,12 @@ static void __setscheduler_uclamp(struct task_struct *p,
+ 
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN) {
+ 		uclamp_se_set(&p->uclamp_req[UCLAMP_MIN],
+-			      attr->sched_util_min, true);
++			      uclamp_map_opp_capacity(attr->sched_util_min), true);
+ 	}
+ 
+ 	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MAX) {
+ 		uclamp_se_set(&p->uclamp_req[UCLAMP_MAX],
+-			      attr->sched_util_max, true);
++			      uclamp_map_opp_capacity(attr->sched_util_max), true);
+ 	}
+ }
+ 
+@@ -7853,9 +7963,11 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
+ 	static_branch_enable(&sched_uclamp_used);
+ 
+ 	mutex_lock(&uclamp_mutex);
++	uclamp_init_opp_capacity_tbl();
+ 	rcu_read_lock();
+ 
+ 	tg = css_tg(of_css(of));
++	req.util = uclamp_map_opp_capacity(req.util);
+ 	if (tg->uclamp_req[clamp_id].value != req.util)
+ 		uclamp_se_set(&tg->uclamp_req[clamp_id], req.util, false);
+ 
+diff --git a/kernel/sched/cpufreq_schedutil.c b/kernel/sched/cpufreq_schedutil.c
+index c8dfd1794..6fea460d6 100644
+--- a/kernel/sched/cpufreq_schedutil.c
++++ b/kernel/sched/cpufreq_schedutil.c
+@@ -111,6 +111,9 @@ static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
+ 	 * limit once frequency change direction is decided, according
+ 	 * to the separate rate limits.
+ 	 */
++	/* A deferred update is still mutable; use the newest demand sample. */
++	if (sg_policy->work_in_progress)
++		return true;
+ 
+ 	delta_ns = time - sg_policy->last_freq_update_time;
+ 	return delta_ns >= sg_policy->min_rate_limit_ns;
+diff --git a/kernel/sched/extension/eas_plus.c b/kernel/sched/extension/eas_plus.c
+index 354a93008..4274c0107 100644
+--- a/kernel/sched/extension/eas_plus.c
++++ b/kernel/sched/extension/eas_plus.c
+@@ -205,6 +205,8 @@ void init_perf_order_domains(struct perf_domain *pd)
+ 		}
+ 	}
+ 
++	uclamp_init_opp_capacity_tbl();
++
+ 	pr_info("Initializing perf order domain done\n");
+ }
+ EXPORT_SYMBOL(init_perf_order_domains);
+diff --git a/kernel/sched/sched.h b/kernel/sched/sched.h
+index b2850a728..5694d0eb1 100644
+--- a/kernel/sched/sched.h
++++ b/kernel/sched/sched.h
+@@ -2366,6 +2366,17 @@ static inline void cpufreq_update_util(struct rq *rq, unsigned int flags) {}
+ #ifdef CONFIG_UCLAMP_TASK
+ extern struct mutex uclamp_mutex;
+ 
++#ifdef CONFIG_UCLAMP_MAP_OPP
++void uclamp_init_opp_capacity_tbl(void);
++unsigned int uclamp_map_opp_capacity(unsigned int cap);
++#else
++static inline void uclamp_init_opp_capacity_tbl(void) { }
++static inline unsigned int uclamp_map_opp_capacity(unsigned int cap)
++{
++	return cap;
++}
++#endif
++
+ unsigned long uclamp_eff_value(struct task_struct *p, enum uclamp_id clamp_id);
+ inline void uclamp_se_set(struct uclamp_se *uc_se,
+ 				 unsigned int value, bool user_defined);
+diff --git a/kernel/signal.c b/kernel/signal.c
+index 218b4c5ce..351c81195 100644
+--- a/kernel/signal.c
++++ b/kernel/signal.c
+@@ -1087,6 +1087,27 @@ static inline void userns_fixup_signal_uid(struct siginfo *info, struct task_str
+ }
+ #endif
+ 
++/* print crash signals sent to init, because they make the tablet reboot */
++static void log_init_signal(int sig, struct siginfo *info, struct task_struct *t)
++{
++	struct pt_regs *regs = task_pt_regs(t);
++	int code = 0;
++
++	if (t->tgid != 1)
++		return;
++	if (sig != SIGSEGV && sig != SIGABRT && sig != SIGBUS && sig != SIGILL &&
++	    sig != SIGTRAP && sig != SIGFPE && sig != SIGSYS && sig != SIGSTKFLT)
++		return;
++
++	if (!is_si_special(info))
++		code = info->si_code;
++
++	printk_deferred(KERN_ERR "init_signal: sig %d code %d to tid %d, from %s (%d/%d)\n",
++			sig, code, t->pid, current->comm, current->tgid, current->pid);
++	printk_deferred(KERN_ERR "init_signal: pc 0x%llx lr 0x%llx syscall %d\n",
++			regs->pc, regs->regs[30], regs->syscallno);
++}
++
+ static int __send_signal(int sig, struct siginfo *info, struct task_struct *t,
+ 			enum pid_type type, int from_ancestor_ns)
+ {
+@@ -1096,6 +1117,7 @@ static int __send_signal(int sig, struct siginfo *info, struct task_struct *t,
+ 	int ret = 0, result;
+ 
+ 	assert_spin_locked(&t->sighand->siglock);
++	log_init_signal(sig, info, t);
+ 
+ 	result = TRACE_SIGNAL_IGNORED;
+ 	if (!prepare_signal(sig, t,
+diff --git a/mm/cma.c b/mm/cma.c
+index 4ae61aea5..c14ab1126 100644
+--- a/mm/cma.c
++++ b/mm/cma.c
+@@ -434,7 +434,7 @@ struct page *cma_alloc(struct cma *cma, size_t count, unsigned int align,
+ 	struct page *page = NULL;
+ 	int ret = -ENOMEM;
+ 
+-	if (!cma || !cma->count)
++	if (!cma || !cma->count || !cma->bitmap)
+ 		return NULL;
+ 
+ 	pr_debug("%s(cma %p, count %zu, align %d)\n", __func__, (void *)cma,
+diff --git a/mm/vmscan.c b/mm/vmscan.c
+index 60533ed44..ba465e463 100644
+--- a/mm/vmscan.c
++++ b/mm/vmscan.c
+@@ -2863,7 +2863,7 @@ static void shrink_node_memcg(struct pglist_data *pgdat, struct mem_cgroup *memc
+ 			}
+ 		}
+ 
+-		cond_resched();
++		cond_resched_tasks_rcu_qs();
+ 
+ 		if (nr_reclaimed < nr_to_reclaim || scan_adjusted)
+ 			continue;
