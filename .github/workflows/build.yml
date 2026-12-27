@@ -28,7 +28,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          zip=T220-FinaSU-build${{ github.run_number }}.zip
+          # one more than the newest release
+          last=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | grep -oP '^build-\K[0-9]+' | sort -n | tail -1)
+          num=$((last + 1))
+          zip=T220-FinaSU-build$num.zip
           mv T220-FinaSU.zip $zip
           {
             echo "**Only for the SM-T220 (gta7litewifi) with LineageOS 22.2 (Android 15).** It was not tested on anything else."
@@ -44,4 +47,4 @@ jobs:
             echo
             cat CHANGELOG.md
           } > notes.md
-          gh release create build-${{ github.run_number }} $zip --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md
+          gh release create build-$num $zip --target ${{ github.sha }} --title "Build $num" --notes-file notes.md
