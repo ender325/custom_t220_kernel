@@ -40,5 +40,8 @@ jobs:
             echo "- FinaSU: $(cat versions/finasu)"
             echo "- SUSFS: $(grep -oP 'SUSFS_VERSION "\K[^"]+' kernel/include/linux/susfs.h)"
             echo "- NoMount: $(git -C nomount describe --tags)"
+            echo "- Kernel: $(cat out/include/config/kernel.release)"
+            echo
+            cat CHANGELOG.md
           } > notes.md
-          gh release create build-${{ github.run_number }} $zip --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md
+          gh release create build-${{ github.run_number }} $zip linux-*.txt --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md

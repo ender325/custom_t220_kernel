@@ -26,6 +26,8 @@ Keep your original boot.img so you can go back. You flash it at your own risk.
 | patches/tablet.patch | changes to the tablet's kernel source |
 | patches/extra.patch | speed, frame pacing, crash messages and memory protection |
 | patches/linux-4.19.337.patch | Linux 4.19.337 from https://github.com/ssch71/kernel-lts without the storage code |
+| CHANGELOG.md | what changed in each build, it goes in the release notes |
+| linux-4.19.337.txt | every Linux change since 4.19.325 |
 | stock-config.txt | settings of the original kernel |
 | setup.sh | downloads the sources and applies the patches |
 | build.sh | builds the kernel and makes the zip |
@@ -42,6 +44,7 @@ GitHub looks for new versions. Each new version gets its own test build and an i
 
 Nothing changes in main by itself. When you merge an update, a normal build is made.
 You can also start a normal build by hand in the Actions tab.
+Write what changed in CHANGELOG.md before you make a build.
 
 ## Build it on a PC
 
