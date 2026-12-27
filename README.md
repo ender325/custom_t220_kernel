@@ -26,7 +26,7 @@ Keep your original boot.img so you can go back. You flash it at your own risk.
 | patches/tablet.patch | changes to the tablet's kernel source |
 | patches/extra.patch | speed, frame pacing, crash messages and memory protection |
 | patches/linux-4.19.337.patch | Linux 4.19.337 from https://github.com/ssch71/kernel-lts without the storage code |
-| CHANGELOG.md | what changed in each build, it goes in the release notes |
+| CHANGELOG.md | what changed in the newest build, it goes in the release notes |
 | linux-4.19.337.txt | every Linux change since 4.19.325 |
 | stock-config.txt | settings of the original kernel |
 | setup.sh | downloads the sources and applies the patches |

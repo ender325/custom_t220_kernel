@@ -44,4 +44,4 @@ jobs:
             echo
             cat CHANGELOG.md
           } > notes.md
-          gh release create build-${{ github.run_number }} $zip linux-*.txt --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md
+          gh release create build-${{ github.run_number }} $zip --target ${{ github.sha }} --title "Build ${{ github.run_number }}" --notes-file notes.md
