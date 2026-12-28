@@ -23,6 +23,26 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: ./setup.sh
+      - name: Get the FinaSU app for this kernel
+        run: |
+          ver=$(cat versions/finasu)
+          # same version number as in build.sh
+          code=$((30000 + $(git -C kernel/KernelSU rev-list --count HEAD)))
+          apk=FinaSU_${ver}_$code-release.apk
+          url=https://github.com/LyraVoid/FinaSU/releases/download/$ver/$apk
+          if ! curl -fsSL -o manager.apk $url; then
+            echo "app not found: $url"
+            exit 1
+          fi
+          # the kernel only accepts apps with this signature
+          hash=$(grep -oP 'KSU_EXPECTED_HASH2=\K[0-9a-f]+' build.sh)
+          signer=$(ls $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          if ! $signer verify --print-certs manager.apk | grep "certificate SHA-256 digest: $hash"; then
+            echo "the signature of $apk is not the one in build.sh"
+            exit 1
+          fi
+          echo "- FinaSU manager: [$apk]($url)" > manager.txt
+          echo "- Manager APK SHA-256: \`$(sha256sum manager.apk | cut -d ' ' -f 1)\`" >> manager.txt
       - run: ./build.sh
       - name: Make a release
         env:
@@ -41,6 +61,7 @@ jobs:
             echo "Back up your boot partition first, then flash the zip in TWRP."
             echo
             echo "- FinaSU: $(cat versions/finasu)"
+            cat manager.txt
             echo "- SUSFS: $(grep -oP 'SUSFS_VERSION "\K[^"]+' kernel/include/linux/susfs.h)"
             echo "- NoMount: $(git -C nomount describe --tags)"
             echo "- Kernel: $(cat out/include/config/kernel.release)"
