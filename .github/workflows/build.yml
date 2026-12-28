@@ -55,7 +55,7 @@ jobs:
           {
             echo "**Only for the SM-T220 (gta7litewifi) with LineageOS 22.2 (Android 15).** It was not tested on anything else."
             echo
-            echo "Do not flash it on stock Samsung firmware, GSIs, other ROMs or the LTE models (SM-T225, SM-T227U). The tablet may not boot."
+            echo "Tablet may not boot if you flash it on stock Samsung firmware, GSIs, other ROMs or the LTE models (SM-T225, SM-T227U)."
             echo
             echo "Back up your boot partition first, then flash the zip in TWRP."
             echo
