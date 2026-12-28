@@ -307,7 +307,7 @@ index 58a75d6d..7cf8f858 100644
  #ifndef fd_file
  #define fd_file(fd) ((fd).file)
 diff --git a/kernel/feature/selinux_hide.c b/kernel/feature/selinux_hide.c
-index 5812fc93..163c865c 100644
+index a6bc7215..9b5cf3d9 100644
 --- a/kernel/feature/selinux_hide.c
 +++ b/kernel/feature/selinux_hide.c
 @@ -39,6 +39,19 @@
@@ -347,23 +347,23 @@ index 5812fc93..163c865c 100644
  bool ksu_selinux_hide_running __read_mostly = false;
 @@ -136,6 +157,10 @@ ssize_t my_write_context(struct file *file, char *buf, size_t size)
      if (!READ_ONCE(ksu_selinux_hide_running) || current_uid().val < 10000) {
-         return orig_context_write(file, buf, size);
+         return READ_ONCE(orig_context_write)(file, buf, size);
      }
 +#endif
 +#if defined(KSU_SELINUX_HIDE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
 +    /* No policy copy exists before 5.7: leave context validation to the kernel. */
-+    return orig_context_write(file, buf, size);
++    return READ_ONCE(orig_context_write)(file, buf, size);
  #endif
      char *canon = NULL;
      u32 sid = SECSID_NULL, backup_sid = SECSID_NULL, len = 0;
 @@ -201,6 +226,10 @@ ssize_t my_write_access(struct file *file, char *buf, size_t size)
      if (!READ_ONCE(ksu_selinux_hide_running) || current_uid().val < 10000) {
-         return orig_access_write(file, buf, size);
+         return READ_ONCE(orig_access_write)(file, buf, size);
      }
 +#endif
 +#if defined(KSU_SELINUX_HIDE_RUNTIME) && LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
 +    /* Access decisions cannot be recomputed without a policy copy. */
-+    return orig_access_write(file, buf, size);
++    return READ_ONCE(orig_access_write)(file, buf, size);
  #endif
      bool s_from_backup = false, t_from_backup = false;
      char *scon = NULL, *tcon = NULL;
@@ -437,7 +437,7 @@ index 5812fc93..163c865c 100644
  }
  
  typedef int (*sel_open_handle_status_fn)(struct inode *inode, struct file *filp);
-@@ -752,10 +788,14 @@ static bool selinux_hide_hooks_installed(void)
+@@ -765,10 +801,14 @@ static int hook_selinux_write(write_op_fn *slot, write_op_fn *orig, write_op_fn
  static int ksu_selinux_hide_enable()
  {
      pr_info("selinux_hide: init selinux hide\n");
@@ -452,7 +452,7 @@ index 5812fc93..163c865c 100644
  #ifndef KSU_SELINUX_HIDE_RUNTIME
      if (!IS_ENABLED(KSU_SUSFS_HAS_TYPE_REGISTRATION))
          ksu_selinux_hide_keep_backup = true;
-@@ -832,6 +872,7 @@ static int ksu_selinux_hide_enable()
+@@ -841,6 +881,7 @@ static int ksu_selinux_hide_enable()
      }
      access_hook_installed = true;
  
@@ -460,7 +460,7 @@ index 5812fc93..163c865c 100644
      if (!sel_read_sidtab_hash_stats_slot) {
          struct file_operations *stats_ops = find_kernel_symbol_exact("sel_sidtab_hash_stats_ops");
          if (stats_ops && stats_ops->read)
-@@ -855,6 +896,7 @@ static int ksu_selinux_hide_enable()
+@@ -864,6 +905,7 @@ static int ksu_selinux_hide_enable()
              goto unhook;
          }
      }
@@ -468,7 +468,7 @@ index 5812fc93..163c865c 100644
  
      ret = ksu_lsm_hook(&selinux_setprocattr_hook);
      if (ret) {
-@@ -898,6 +940,7 @@ static void ksu_selinux_hide_unhook()
+@@ -908,6 +950,7 @@ static void ksu_selinux_hide_unhook()
              access_hook_installed = false;
          }
      }
@@ -476,15 +476,15 @@ index 5812fc93..163c865c 100644
      if (sel_read_sidtab_hash_stats_slot && READ_ONCE(orig_sel_read_sidtab_hash_stats) &&
          *sel_read_sidtab_hash_stats_slot == my_sel_read_sidtab_hash_stats) {
          sel_read_sidtab_hash_stats_fn orig_read = READ_ONCE(orig_sel_read_sidtab_hash_stats);
-@@ -908,6 +951,7 @@ static void ksu_selinux_hide_unhook()
+@@ -918,6 +961,7 @@ static void ksu_selinux_hide_unhook()
              pr_err("selinux_hide: exit: patch_text sel_read_sidtab_hash_stats err: %d\n", ret);
          }
      }
 +#endif
  #endif
-     if (status_hook_installed) {
+     if (sel_open_handle_status_slot && *sel_open_handle_status_slot == my_sel_open_handle_status) {
          ret = ksu_patch_text(sel_open_handle_status_slot, &orig_sel_open_handle_status,
-@@ -1033,15 +1077,19 @@ void __exit ksu_selinux_hide_exit()
+@@ -1044,15 +1088,19 @@ void __exit ksu_selinux_hide_exit()
      mutex_unlock(&selinux_hide_mutex);
      if (KSU_SELINUX_HIDE_AVAILABLE)
          ksu_unregister_feature_handler(KSU_FEATURE_SELINUX_HIDE);
@@ -506,7 +506,7 @@ index 5812fc93..163c865c 100644
      struct selinux_policy *backup = NULL;
  
      mutex_lock(&selinux_hide_mutex);
-@@ -1059,11 +1107,13 @@ void ksu_selinux_hide_drop_backup_if_unused()
+@@ -1070,11 +1118,13 @@ void ksu_selinux_hide_drop_backup_if_unused()
          kfree(backup->sidtab);
          ksu_destroy_sepolicy(backup);
      }
@@ -520,7 +520,7 @@ index 5812fc93..163c865c 100644
  static int string_to_context_struct(struct policydb *pol, struct policydb *orig_pol, struct sidtab *sidtabp,
                                      struct sidtab *orig_sidtabp, char *scontext, const char *source, u32 source_len,
                                      struct context *ctx, struct context *orig_ctx, u32 policy_generation, u32 def_sid,
-@@ -1907,3 +1957,56 @@ allow:
+@@ -1918,3 +1968,56 @@ allow:
      avd->allowed = 0xffffffff;
      goto out;
  }
