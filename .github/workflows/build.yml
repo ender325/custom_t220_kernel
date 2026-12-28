@@ -42,7 +42,6 @@ jobs:
             exit 1
           fi
           echo "- FinaSU manager: [$apk]($url)" > manager.txt
-          echo "- Manager APK SHA-256: \`$(sha256sum manager.apk | cut -d ' ' -f 1)\`" >> manager.txt
       - run: ./build.sh
       - name: Make a release
         env:
