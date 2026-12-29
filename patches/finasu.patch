@@ -294,15 +294,15 @@ index a3bdb0bc..13cc663a 100644
  #include "feature/netisolate.h"
  #include "hook/patch_memory.h"
 diff --git a/kernel/feature/path_hide.c b/kernel/feature/path_hide.c
-index 58a75d6d..7cf8f858 100644
+index fd0a8957..73b39dc8 100644
 --- a/kernel/feature/path_hide.c
 +++ b/kernel/feature/path_hide.c
-@@ -53,7 +53,7 @@ extern bool susfs_is_inode_sus_path(struct inode *inode);
+@@ -44,7 +44,7 @@
  #include "ksu.h"
  #include "util.h"
  
--#if defined(__aarch64__)
-+#if defined(__aarch64__) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+-#if defined(__aarch64__) && !defined(CONFIG_KSU_SUSFS_SUS_PATH)
++#if defined(__aarch64__) && !defined(CONFIG_KSU_SUSFS_SUS_PATH) && LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
  
  #ifndef fd_file
  #define fd_file(fd) ((fd).file)
