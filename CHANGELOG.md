@@ -1,4 +1,5 @@
 ## Changelog
 
-- FinaSU updated from v2.2.1 to v2.2.2 (33467)
-- SELinux hiding: turning it on and off is safer while apps are using it
+- NoMount updated from v2.4.0 to v2.4.1: faster file lookups, better hiding and several fixes
+- Networking uses CUBIC instead of BIC
+- exFAT debug messages and statistics are off
