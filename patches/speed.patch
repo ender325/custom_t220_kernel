@@ -1,0 +1,12 @@
+diff --git a/arch/arm64/configs/finasu.config b/arch/arm64/configs/finasu.config
+index 260d768e9..93159486b 100644
+--- a/arch/arm64/configs/finasu.config
++++ b/arch/arm64/configs/finasu.config
+@@ -25,3 +25,7 @@ CONFIG_SLAB_FREELIST_HARDENED=y
+ # CONFIG_FUNCTION_TRACER is not set
+ # CONFIG_NTFS_DEBUG is not set
+ # CONFIG_MTK_ICE_DEBUG is not set
++CONFIG_DEFAULT_CUBIC=y
++# CONFIG_DEFAULT_BIC is not set
++# CONFIG_SDFAT_DBG_MSG is not set
++# CONFIG_SDFAT_STATISTICS is not set
