@@ -34,6 +34,8 @@ git -C kernel apply ../patches/extra.patch || exit 1
 git -C kernel apply ../patches/linux-4.19.337.patch || exit 1
 # newer network default and no exfat debug messages
 git -C kernel apply ../patches/speed.patch || exit 1
+# Linux 4.19.338 without its storage code
+git -C kernel apply ../patches/linux-4.19.338.patch || exit 1
 
 # FinaSU, the full history is needed because the version is the number of commits
 git clone -q https://github.com/LyraVoid/FinaSU kernel/KernelSU || exit 1

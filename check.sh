@@ -41,7 +41,7 @@ for o in CONFIG_KSU=y CONFIG_KSU_SUSFS=y CONFIG_NOMOUNT=y; do
     fi
 done
 
-if [ "$(cat include/config/kernel.release)" != "4.19.337" ]; then
+if [ "$(cat include/config/kernel.release)" != "4.19.338" ]; then
     echo "wrong kernel version: $(cat include/config/kernel.release)"
     bad=1
 fi

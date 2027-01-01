@@ -1,3 +1,3 @@
 ## Changelog
 
-- FinaSU updated from v2.3.0 to v2.3.1
+- Linux updated from 4.19.337 to 4.19.338, 1134 fixes, the full list is in linux-4.19.338.txt
