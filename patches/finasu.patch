@@ -1,5 +1,5 @@
 diff --git a/kernel/Kbuild b/kernel/Kbuild
-index 981f5d1c..9e692cc2 100644
+index e5b048ac..5fb24454 100644
 --- a/kernel/Kbuild
 +++ b/kernel/Kbuild
 @@ -1,3 +1,7 @@
@@ -11,10 +11,10 @@ index 981f5d1c..9e692cc2 100644
  
  ifeq ($(CONFIG_KSU),y)
 diff --git a/kernel/compat/legacy.mk b/kernel/compat/legacy.mk
-index 89f20aa4..e3cc1b26 100644
+index 67093c7c..00dadac8 100644
 --- a/kernel/compat/legacy.mk
 +++ b/kernel/compat/legacy.mk
-@@ -31,7 +31,6 @@ endif
+@@ -42,7 +42,6 @@ endif
  ifneq ($(call ksu-selinux-fs-prefix,selinux_fs_info,$(ksu-selinux-dir)/selinuxfs.c),$(call ksu-selinux-fs-prefix,ksu_selinux_fs_info,$(KSU_KERNEL_DIR)/compat/selinux_policy.h))
  $(error Unsupported legacy selinuxfs mutex layout)
  endif
@@ -22,7 +22,7 @@ index 89f20aa4..e3cc1b26 100644
  ccflags-y += -DKSU_LEGACY_SELINUX
  endif
  endif
-@@ -59,18 +58,6 @@ ccflags-y += -DKSU_LEGACY_ROOT_MOUNT
+@@ -70,18 +69,6 @@ ccflags-y += -DKSU_LEGACY_ROOT_MOUNT
  endif
  endif
  
@@ -42,10 +42,10 @@ index 89f20aa4..e3cc1b26 100644
  ccflags-y += -include $(KSU_KERNEL_DIR)/compat/compiler.h
  endif
 diff --git a/kernel/compat/selinux_policy.h b/kernel/compat/selinux_policy.h
-index 250e5a52..59107d5a 100644
+index d2b51165..ccef9073 100644
 --- a/kernel/compat/selinux_policy.h
 +++ b/kernel/compat/selinux_policy.h
-@@ -14,7 +14,6 @@ struct ksu_selinux_fs_info {
+@@ -20,7 +20,6 @@ struct ksu_selinux_fs_info {
      unsigned int *bool_pending_values;
      struct dentry *class_dir;
      unsigned long last_class_ino;
@@ -54,7 +54,7 @@ index 250e5a52..59107d5a 100644
      struct mutex mutex;
  };
 diff --git a/kernel/core/init.c b/kernel/core/init.c
-index 6b342a6d..1d8b12b9 100644
+index d022b2a7..cd75fcbd 100644
 --- a/kernel/core/init.c
 +++ b/kernel/core/init.c
 @@ -31,6 +31,8 @@
@@ -123,7 +123,7 @@ index 6b342a6d..1d8b12b9 100644
      int ret;
  
  #if defined(__x86_64__) && !defined(CONFIG_KSU_X86_PATCH_SYSCALL_DISPATCHER)
-@@ -163,32 +196,42 @@ int __init kernelsu_init(void)
+@@ -163,25 +196,34 @@ int __init kernelsu_init(void)
      }
  
  #ifdef CONFIG_KSU_SUSFS
@@ -170,16 +170,17 @@ index 6b342a6d..1d8b12b9 100644
  
      ksu_feature_init();
      ksu_module_blacklist_init();
-     ksu_sulog_init();
-     ksu_adb_root_init();
+@@ -190,7 +232,8 @@ int __init kernelsu_init(void)
+ #ifndef KSU_NO_LSM_HOOKS
      ksu_lsm_hook_init();
+ #endif
 -    ksu_selinux_hide_init();
 +    if (ksu_dbg_hide)
 +        ksu_selinux_hide_init();
      ksu_shell_su_adb_only_init();
      ksu_avc_spoof_init();
      ksu_mvf_init();
-@@ -224,9 +267,11 @@ int __init kernelsu_init(void)
+@@ -226,9 +269,11 @@ int __init kernelsu_init(void)
          ksu_setuid_hook_init();
          ksu_sucompat_init();
  #else
@@ -194,7 +195,7 @@ index 6b342a6d..1d8b12b9 100644
  #endif
  
          ksu_throne_tracker_init();
-@@ -252,9 +297,11 @@ int __init kernelsu_init(void)
+@@ -254,9 +299,11 @@ int __init kernelsu_init(void)
          ksu_setuid_hook_init();
          ksu_sucompat_init();
  #else
@@ -281,7 +282,7 @@ index 13588859..2485c53b 100644
 -    unregister_kprobe(&avc_spoof_probe);
  }
 diff --git a/kernel/feature/netisolate.c b/kernel/feature/netisolate.c
-index a3bdb0bc..13cc663a 100644
+index 1bbe40c0..4af98710 100644
 --- a/kernel/feature/netisolate.c
 +++ b/kernel/feature/netisolate.c
 @@ -18,6 +18,9 @@
@@ -569,20 +570,20 @@ index a6bc7215..08d8cdbb 100644
 +
 +#endif /* < 5.7 */
 diff --git a/kernel/feature/selinux_hide.h b/kernel/feature/selinux_hide.h
-index 4aeef693..c86f68aa 100644
+index df133c3f..1eab78ff 100644
 --- a/kernel/feature/selinux_hide.h
 +++ b/kernel/feature/selinux_hide.h
-@@ -5,7 +5,7 @@
+@@ -8,7 +8,7 @@ struct file;
+ ssize_t my_write_context(struct file *file, char *buf, size_t size);
+ ssize_t my_write_access(struct file *file, char *buf, size_t size);
  
- struct file;
- 
--#ifdef KSU_LEGACY_SELINUX
+-#if defined(KSU_LEGACY_SELINUX) || defined(KSU_NO_LSM_HOOKS)
 +#ifdef KSU_NO_SELINUX_HIDE
  static inline void ksu_selinux_hide_init(void)
  {
  }
 diff --git a/kernel/hook/arm64/patch_memory.c b/kernel/hook/arm64/patch_memory.c
-index 0dd6fdcc..79799e9c 100644
+index 01c1c4d3..85d6b65b 100644
 --- a/kernel/hook/arm64/patch_memory.c
 +++ b/kernel/hook/arm64/patch_memory.c
 @@ -54,6 +54,12 @@ unsigned long phys_from_virt(unsigned long addr, int *err)
@@ -887,10 +888,10 @@ index 00000000..cf6205cb
 +
 +#endif
 diff --git a/kernel/infra/file_wrapper.c b/kernel/infra/file_wrapper.c
-index d23a4653..1b727478 100644
+index fb35e3f9..153b61cd 100644
 --- a/kernel/infra/file_wrapper.c
 +++ b/kernel/infra/file_wrapper.c
-@@ -86,6 +86,7 @@ static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
+@@ -87,6 +87,7 @@ static ssize_t ksu_wrapper_write_iter(struct kiocb *iocb, struct iov_iter *iovi)
      return orig->f_op->write_iter(iocb, iovi);
  }
  
@@ -898,7 +899,7 @@ index d23a4653..1b727478 100644
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 1, 0)
  static int ksu_wrapper_iopoll(struct kiocb *kiocb, struct io_comp_batch *icb, unsigned int v)
  {
-@@ -103,6 +104,7 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
+@@ -104,6 +105,7 @@ static int ksu_wrapper_iopoll(struct kiocb *kiocb, bool spin)
      return orig->f_op->iopoll(kiocb, spin);
  }
  #endif
@@ -906,7 +907,7 @@ index d23a4653..1b727478 100644
  
  #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
  static int ksu_wrapper_iterate(struct file *fp, struct dir_context *dc)
-@@ -309,6 +311,7 @@ static ssize_t ksu_wrapper_copy_file_range(struct file *file_in, loff_t pos_in,
+@@ -310,6 +312,7 @@ static ssize_t ksu_wrapper_copy_file_range(struct file *file_in, loff_t pos_in,
  // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/fs/remap_range.c;l=403-404;drc=398da7defe218d3e51b0f3bdff75147e28125b60
  // REMAP_FILE_DEDUP: use file_out
  // https://cs.android.com/android/kernel/superproject/+/common-android-mainline:common/fs/remap_range.c;l=483-484;drc=398da7defe218d3e51b0f3bdff75147e28125b60
@@ -914,7 +915,7 @@ index d23a4653..1b727478 100644
  static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in, struct file *file_out, loff_t pos_out,
                                             loff_t len, unsigned int remap_flags)
  {
-@@ -322,6 +325,7 @@ static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in,
+@@ -323,6 +326,7 @@ static loff_t ksu_wrapper_remap_file_range(struct file *file_in, loff_t pos_in,
          return orig->f_op->remap_file_range(orig, pos_in, file_out, pos_out, len, remap_flags);
      }
  }
@@ -922,7 +923,7 @@ index d23a4653..1b727478 100644
  
  static int ksu_wrapper_fadvise(struct file *fp, loff_t off1, loff_t off2, int flags)
  {
-@@ -362,7 +366,9 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
+@@ -363,7 +367,9 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
      p->ops.write = fp->f_op->write ? ksu_wrapper_write : NULL;
      p->ops.read_iter = fp->f_op->read_iter ? ksu_wrapper_read_iter : NULL;
      p->ops.write_iter = fp->f_op->write_iter ? ksu_wrapper_write_iter : NULL;
@@ -932,7 +933,7 @@ index d23a4653..1b727478 100644
  #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 6, 0)
      p->ops.iterate = fp->f_op->iterate ? ksu_wrapper_iterate : NULL;
  #endif
-@@ -393,7 +399,9 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
+@@ -394,7 +400,9 @@ static struct ksu_file_wrapper *ksu_create_file_wrapper(struct file *fp)
      p->ops.fallocate = fp->f_op->fallocate ? ksu_wrapper_fallocate : NULL;
      p->ops.show_fdinfo = fp->f_op->show_fdinfo ? ksu_wrapper_show_fdinfo : NULL;
      p->ops.copy_file_range = fp->f_op->copy_file_range ? ksu_wrapper_copy_file_range : NULL;
@@ -942,7 +943,7 @@ index d23a4653..1b727478 100644
      p->ops.fadvise = fp->f_op->fadvise ? ksu_wrapper_fadvise : NULL;
  
  #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
-@@ -450,7 +458,11 @@ static struct inode *ksu_anon_inode_make_secure_inode(const char *name, const st
+@@ -451,7 +459,11 @@ static struct inode *ksu_anon_inode_make_secure_inode(const char *name, const st
      if (IS_ERR(inode))
          return inode;
      inode->i_flags &= ~S_PRIVATE;
@@ -955,7 +956,7 @@ index d23a4653..1b727478 100644
          iput(inode);
          return ERR_PTR(error);
 diff --git a/kernel/runtime/ksud_integration.c b/kernel/runtime/ksud_integration.c
-index b81ba6b3..2c299c7b 100644
+index 0e649ab9..e283cadb 100644
 --- a/kernel/runtime/ksud_integration.c
 +++ b/kernel/runtime/ksud_integration.c
 @@ -73,9 +73,6 @@ static const char KERNEL_SU_RC[] =
@@ -968,7 +969,7 @@ index b81ba6b3..2c299c7b 100644
  
  #define MAX_ARG_STRINGS 0x7FFFFFFF
  
-@@ -671,24 +668,6 @@ static long ksu_sys_fstat(const struct pt_regs *regs)
+@@ -684,24 +681,6 @@ static long ksu_sys_fstat(KSU_BOOT_SYSCALL_ARGS)
      return ret;
  }
  
@@ -993,7 +994,7 @@ index b81ba6b3..2c299c7b 100644
  static void stop_init_rc_hook()
  {
  #ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
-@@ -711,8 +690,6 @@ void ksu_stop_input_hook_runtime(void)
+@@ -724,8 +703,6 @@ void ksu_stop_input_hook_runtime(void)
  #ifdef CONFIG_KSU_HOOK_SUSFS_INLINE
      if (static_key_enabled(&ksu_is_input_hook_enabled))
          static_branch_disable(&ksu_is_input_hook_enabled);
@@ -1002,7 +1003,7 @@ index b81ba6b3..2c299c7b 100644
  #endif
  }
  
-@@ -720,15 +697,8 @@ void ksu_stop_input_hook_runtime(void)
+@@ -733,15 +710,8 @@ void ksu_stop_input_hook_runtime(void)
  void __init ksu_ksud_init()
  {
  #ifndef CONFIG_KSU_HOOK_SUSFS_INLINE
@@ -1018,7 +1019,7 @@ index b81ba6b3..2c299c7b 100644
  #endif
  }
  
-@@ -738,8 +708,6 @@ void __exit ksu_ksud_exit()
+@@ -751,8 +721,6 @@ void __exit ksu_ksud_exit()
      // TODO:
      // this should be done before unregister vfs_read_kp
      // stop_init_rc_hook();
@@ -1027,33 +1028,8 @@ index b81ba6b3..2c299c7b 100644
      if (module_rc_buf) {
          free_module_rc();
      }
-diff --git a/kernel/selinux/rules.c b/kernel/selinux/rules.c
-index 34036185..531cd3e9 100644
---- a/kernel/selinux/rules.c
-+++ b/kernel/selinux/rules.c
-@@ -195,6 +195,10 @@ void apply_kernelsu_rules()
-     if (!ret)
-         reset_avc_cache(ksu_legacy_policy_install(&transaction));
-     ksu_legacy_policy_end(&transaction);
-+#ifdef CONFIG_KSU_SUSFS
-+    // susfs has to know the zygote sid here too
-+    susfs_set_batch_sid();
-+#endif
- #else
-     if (ret) {
-         ksu_destroy_sepolicy(pol);
-@@ -590,6 +594,9 @@ int handle_sepolicy(void __user *user_data, u64 data_len)
-         goto out_drop_new_policy;
- #ifdef KSU_LEGACY_SELINUX
-     reset_avc_cache(ksu_legacy_policy_install(&transaction));
-+#ifdef CONFIG_KSU_SUSFS
-+    susfs_set_batch_sid();
-+#endif
- #else
- #if !defined(CONFIG_KSU_SUSFS) || !defined(KSU_SUSFS_HAS_TYPE_REGISTRATION)
-     pol->latest_granting = old_pol->latest_granting + 1;
 diff --git a/kernel/supercall/dispatch.c b/kernel/supercall/dispatch.c
-index 71b1bf2d..e625d5d9 100644
+index 56b4185d..81d17f6f 100644
 --- a/kernel/supercall/dispatch.c
 +++ b/kernel/supercall/dispatch.c
 @@ -1,5 +1,8 @@
@@ -1077,17 +1053,21 @@ index 71b1bf2d..e625d5d9 100644
      return ret;
  }
 diff --git a/kernel/supercall/supercall.c b/kernel/supercall/supercall.c
-index af98061b..8213d1f9 100644
+index 92a64caf..8213d1f9 100644
 --- a/kernel/supercall/supercall.c
 +++ b/kernel/supercall/supercall.c
-@@ -114,21 +114,16 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
+@@ -114,25 +114,16 @@ static void ksu_install_fd_tw_func(struct callback_head *cb)
  }
  
  #ifndef CONFIG_KSU_HOOK_SUSFS_INLINE
 -static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
 +void ksu_reboot_hook(int magic1, int magic2, void __user *arg)
  {
+-#ifdef KSU_ARM64_RAW_SYSCALL
+-    struct pt_regs *real_regs = regs;
+-#else
 -    struct pt_regs *real_regs = PT_REAL_REGS(regs);
+-#endif
 -    int magic1 = (int)PT_REGS_SYSCALL_PARM1(real_regs);
 -    int magic2 = (int)PT_REGS_PARM2(real_regs);
  
@@ -1105,7 +1085,7 @@ index af98061b..8213d1f9 100644
          tw->cb.func = ksu_install_fd_tw_func;
  
          if (task_work_add(current, &tw->cb, TWA_RESUME)) {
-@@ -136,36 +131,15 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
+@@ -140,36 +131,15 @@ static int reboot_handler_pre(struct kprobe *p, struct pt_regs *regs)
              pr_warn("install fd add task_work failed\n");
          }
      }
